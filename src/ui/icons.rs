@@ -28,10 +28,13 @@ pub enum Icon {
     Full,
     Gear,
     Center,
+    Plus,
+    Pencil,
+    Trash,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 17] = [
+    pub const ALL: [Icon; 20] = [
         Icon::New,
         Icon::Open,
         Icon::Save,
@@ -49,6 +52,9 @@ impl Icon {
         Icon::Full,
         Icon::Gear,
         Icon::Center,
+        Icon::Plus,
+        Icon::Pencil,
+        Icon::Trash,
     ];
 }
 
@@ -117,6 +123,15 @@ fn elements(icon: Icon) -> &'static [El] {
             ),
         ],
         Icon::Center => &[C(12.0, 12.0, 3.0), P("M12 2v4M12 18v4M2 12h4M18 12h4")],
+        Icon::Plus => &[P("M12 5v14M5 12h14")],
+        Icon::Pencil => &[
+            P("M16.5 3.5a2.1 2.1 0 0 1 3 3L7.5 18.5 3 20l1.5-4.5z"),
+            P("m14.5 5.5 3 3"),
+        ],
+        Icon::Trash => &[
+            P("M4 7h16M10 11v6M14 11v6"),
+            P("m6 7 1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"),
+        ],
     }
 }
 

@@ -1,4 +1,5 @@
-//! Réglages gardés d'un lancement à l'autre, dans le dossier de l'utilisateur.
+//! Réglages gardés d'un lancement à l'autre, dans le dossier de l'utilisateur :
+//! langue, thème, lissage, grille, fond, palettes de couleurs.
 
 use std::path::PathBuf;
 
@@ -8,6 +9,8 @@ use crate::doc::parse_hex;
 use crate::i18n::Lang;
 
 pub const DEFAULT_BG: &str = "#202124";
+/// Assez de couleurs pour une palette, encore lisibles dans la barre.
+pub const MAX_COLORS: usize = 24;
 
 /// Thème de l'interface : celui de Windows, ou toujours clair, ou toujours sombre.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,6 +22,31 @@ pub enum ThemeChoice {
     Dark,
 }
 
+/// Une palette de couleurs. Un nom vide est la palette classique de la version web,
+/// nommée dans la langue choisie.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Palette {
+    pub name: String,
+    pub colors: Vec<String>,
+}
+
+impl Palette {
+    pub fn classic() -> Self {
+        Self {
+            name: String::new(),
+            colors: crate::ui::palette::COLORS
+                .iter()
+                .map(|c| (*c).into())
+                .collect(),
+        }
+    }
+
+    pub fn has(&self, color: &str) -> bool {
+        self.colors.iter().any(|c| c.eq_ignore_ascii_case(color))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -27,6 +55,11 @@ pub struct Prefs {
     pub smooth: bool,
     pub grid: bool,
     pub bg: String,
+    pub palettes: Vec<Palette>,
+    /// La palette affichée dans la barre.
+    pub palette: usize,
+    /// La dernière couleur libre : elle reste à portée de clic.
+    pub custom: Option<String>,
 }
 
 impl Default for Prefs {
@@ -37,6 +70,9 @@ impl Default for Prefs {
             smooth: true,
             grid: true,
             bg: DEFAULT_BG.into(),
+            palettes: vec![Palette::classic()],
+            palette: 0,
+            custom: None,
         }
     }
 }
@@ -52,9 +88,7 @@ impl Prefs {
             .and_then(|path| std::fs::read_to_string(path).ok())
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
-        if parse_hex(&p.bg).is_none() {
-            p.bg = DEFAULT_BG.into();
-        }
+        p.clean();
         p
     }
 
@@ -67,5 +101,150 @@ impl Prefs {
         if let Ok(text) = serde_json::to_string_pretty(self) {
             let _ = std::fs::write(path, text);
         }
+    }
+
+    /// Répare un fichier de réglages abîmé ou écrit à la main.
+    fn clean(&mut self) {
+        if parse_hex(&self.bg).is_none() {
+            self.bg = DEFAULT_BG.into();
+        }
+        for p in &mut self.palettes {
+            p.colors.retain(|c| parse_hex(c).is_some());
+            p.colors.truncate(MAX_COLORS);
+        }
+        if self.palettes.is_empty() {
+            self.palettes.push(Palette::classic());
+        }
+        self.palette = self.palette.min(self.palettes.len() - 1);
+        self.custom = self.custom.take().filter(|c| parse_hex(c).is_some());
+    }
+
+    pub fn active(&self) -> &Palette {
+        &self.palettes[self.palette.min(self.palettes.len() - 1)]
+    }
+
+    fn active_mut(&mut self) -> &mut Palette {
+        let i = self.palette.min(self.palettes.len() - 1);
+        &mut self.palettes[i]
+    }
+
+    /// Ajoute une couleur à la palette affichée ; faux si elle y est déjà ou si elle est pleine.
+    pub fn add_color(&mut self, color: &str) -> bool {
+        let p = self.active_mut();
+        if parse_hex(color).is_none() || p.has(color) || p.colors.len() >= MAX_COLORS {
+            return false;
+        }
+        p.colors.push(color.to_ascii_lowercase());
+        true
+    }
+
+    pub fn remove_color(&mut self, color: &str) {
+        self.active_mut()
+            .colors
+            .retain(|c| !c.eq_ignore_ascii_case(color));
+    }
+
+    /// Une palette vide, aussitôt affichée.
+    pub fn new_palette(&mut self, name: String) {
+        self.palettes.push(Palette {
+            name,
+            colors: Vec::new(),
+        });
+        self.palette = self.palettes.len() - 1;
+    }
+
+    pub fn rename_palette(&mut self, name: &str) {
+        let name = name.trim();
+        if !name.is_empty() {
+            self.active_mut().name = name.chars().take(40).collect();
+        }
+    }
+
+    /// Supprime la palette affichée ; la dernière restante ne part pas.
+    pub fn delete_palette(&mut self) {
+        if self.palettes.len() > 1 {
+            self.palettes
+                .remove(self.palette.min(self.palettes.len() - 1));
+            self.palette = self.palette.saturating_sub(1);
+        }
+    }
+
+    /// Retient la dernière couleur libre, sauf si la palette l'a déjà.
+    pub fn remember(&mut self, color: &str) {
+        if !self.active().has(color) {
+            self.custom = Some(color.to_ascii_lowercase());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_install_has_the_classic_palette() {
+        let p = Prefs::default();
+        assert_eq!(p.active().colors.len(), 10);
+        assert!(p.active().has("#E5484D"));
+    }
+
+    #[test]
+    fn colors_are_added_once_and_removed() {
+        let mut p = Prefs::default();
+        assert!(p.add_color("#123ABC"));
+        assert!(!p.add_color("#123abc"));
+        assert!(!p.add_color("rouge"));
+        assert_eq!(p.active().colors.last().unwrap(), "#123abc");
+        p.remove_color("#123ABC");
+        assert!(!p.active().has("#123abc"));
+    }
+
+    #[test]
+    fn a_palette_does_not_overflow() {
+        let mut p = Prefs::default();
+        p.new_palette("Pleine".into());
+        for i in 0..MAX_COLORS + 3 {
+            p.add_color(&format!("#0000{i:02x}"));
+        }
+        assert_eq!(p.active().colors.len(), MAX_COLORS);
+    }
+
+    #[test]
+    fn palettes_are_created_renamed_and_deleted() {
+        let mut p = Prefs::default();
+        p.new_palette("Croquis bleus".into());
+        assert_eq!(p.palette, 1);
+        assert!(p.active().colors.is_empty());
+        p.rename_palette("  Ciel  ");
+        assert_eq!(p.active().name, "Ciel");
+        p.rename_palette("   ");
+        assert_eq!(p.active().name, "Ciel");
+        p.delete_palette();
+        assert_eq!((p.palettes.len(), p.palette), (1, 0));
+        p.delete_palette();
+        assert_eq!(p.palettes.len(), 1, "la dernière palette reste");
+    }
+
+    #[test]
+    fn the_last_free_color_is_remembered() {
+        let mut p = Prefs::default();
+        p.remember("#ABCDEF");
+        assert_eq!(p.custom.as_deref(), Some("#abcdef"));
+        p.remember("#e5484d"); // déjà dans la palette : la couleur libre reste
+        assert_eq!(p.custom.as_deref(), Some("#abcdef"));
+    }
+
+    #[test]
+    fn damaged_settings_are_repaired() {
+        let mut p: Prefs = serde_json::from_str(
+            r##"{"bg":"bleu","palettes":[],"palette":7,"custom":"x","smooth":false}"##,
+        )
+        .unwrap();
+        p.clean();
+        assert_eq!(p.bg, DEFAULT_BG);
+        assert_eq!(p.palettes.len(), 1);
+        assert_eq!(p.palette, 0);
+        assert_eq!(p.custom, None);
+        assert!(!p.smooth);
     }
 }

@@ -2,26 +2,87 @@
 
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Stroke, Ui, vec2};
 
+use super::icons::Icon;
 use super::palette::{self, BACKGROUNDS};
 use super::theme::{RADIUS, accent};
-use super::widgets::{custom_color, swatch};
+use super::widgets::{custom_color, icon_button, swatch};
 use crate::i18n::{Lang, tr};
-use crate::prefs::{Prefs, ThemeChoice};
+use crate::prefs::{Palette, Prefs, ThemeChoice};
 
 pub enum Change {
+    SelectPalette(usize),
+    NewPalette,
+    RenamePalette(String),
+    DeletePalette,
     Lang(Lang),
     Theme(ThemeChoice),
     Smooth(bool),
     Bg(String),
 }
 
-pub fn show(ui: &mut Ui, prefs: &Prefs) -> Vec<Change> {
+/// Le nom affiché d'une palette ; la classique est nommée dans la langue choisie.
+pub fn palette_name(p: &Palette) -> String {
+    if p.name.is_empty() {
+        tr().default_palette.into()
+    } else {
+        p.name.clone()
+    }
+}
+
+/// `rename` garde le nom en cours de saisie, et s'il a déjà pris le clavier.
+pub fn show(ui: &mut Ui, prefs: &Prefs, rename: &mut Option<(String, bool)>) -> Vec<Change> {
     let t = tr();
     let mut out = Vec::new();
     ui.set_width(310.0);
     ui.label(RichText::new(t.settings).heading());
     ui.add_space(4.0);
 
+    row(ui, t.palette, |ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let many = prefs.palettes.len() > 1;
+        if icon_button(ui, Icon::Trash, t.delete_palette, false, many, 24.0).clicked() {
+            out.push(Change::DeletePalette);
+        }
+        let renaming = rename.is_some();
+        if icon_button(ui, Icon::Pencil, t.rename_palette, renaming, true, 24.0).clicked() {
+            *rename = (!renaming).then(|| (palette_name(prefs.active()), false));
+        }
+        if icon_button(ui, Icon::Plus, t.new_palette, false, true, 24.0).clicked() {
+            out.push(Change::NewPalette);
+        }
+        ui.add_space(4.0);
+        egui::ComboBox::from_id_salt("palette")
+            .width(130.0)
+            .selected_text(palette_name(prefs.active()))
+            .show_ui(ui, |ui| {
+                for (i, p) in prefs.palettes.iter().enumerate() {
+                    let on = i == prefs.palette;
+                    if ui.selectable_label(on, palette_name(p)).clicked() && !on {
+                        out.push(Change::SelectPalette(i));
+                    }
+                }
+            });
+    });
+    if let Some((text, focused)) = rename {
+        let edit = ui.add(
+            egui::TextEdit::singleline(text)
+                .desired_width(f32::INFINITY)
+                .char_limit(40),
+        );
+        if !*focused {
+            edit.request_focus();
+            *focused = true;
+        }
+        if edit.lost_focus() {
+            if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                out.push(Change::RenamePalette(text.clone()));
+            }
+            *rename = None;
+        }
+    }
+    if prefs.active().colors.is_empty() {
+        ui.label(RichText::new(t.empty_palette).small().weak());
+    }
     row(ui, t.language, |ui| {
         for lang in Lang::ALL.iter().rev() {
             if choice(ui, prefs.lang == *lang, lang.native()) {
@@ -50,7 +111,16 @@ pub fn show(ui: &mut Ui, prefs: &Prefs) -> Vec<Change> {
         ui.spacing_mut().item_spacing.x = 2.0;
         // de droite à gauche : la couleur libre en dernier à droite
         let preset = BACKGROUNDS.iter().any(|h| prefs.bg.eq_ignore_ascii_case(h));
-        if let Some(c) = custom_color(ui, &prefs.bg, !preset, t.other_background, 24.0) {
+        let picked = custom_color(
+            ui,
+            "fond-libre",
+            &prefs.bg,
+            !preset,
+            t.other_background,
+            24.0,
+            None,
+        );
+        if let Some(c) = picked.color {
             out.push(Change::Bg(c));
         }
         for (i, hex) in BACKGROUNDS.iter().enumerate().rev() {

@@ -99,6 +99,7 @@ pub struct Texts {
     pub delete_palette: &'static str,
     pub add_to_palette: &'static str,
     pub remove_from_palette: &'static str,
+    pub remove_hint: &'static str,
     pub empty_palette: &'static str,
     pub color_code: &'static str,
     // fenêtres de dialogue
@@ -219,6 +220,7 @@ pub static FR: Texts = Texts {
     delete_palette: "Supprimer la palette",
     add_to_palette: "Ajouter à la palette",
     remove_from_palette: "Retirer de la palette",
+    remove_hint: "Clic droit : retirer de la palette",
     empty_palette: "Palette vide : choisissez une couleur puis ajoutez-la.",
     color_code: "Code de la couleur",
     save_changes: "Enregistrer les modifications ?",
@@ -299,6 +301,7 @@ pub static EN: Texts = Texts {
     delete_palette: "Delete palette",
     add_to_palette: "Add to palette",
     remove_from_palette: "Remove from palette",
+    remove_hint: "Right click: remove from the palette",
     empty_palette: "Empty palette: pick a color, then add it.",
     color_code: "Color code",
     save_changes: "Save changes?",

@@ -8,6 +8,9 @@ use eframe::egui::{
 
 use std::ops::RangeInclusive;
 
+use eframe::egui;
+
+use super::icons::{self, Icon};
 use super::palette;
 use super::theme::{RADIUS, accent};
 
@@ -124,16 +127,29 @@ pub fn swatch(ui: &mut Ui, color: Color32, on: bool, name: &str, height: f32) ->
     resp
 }
 
-/// La couleur libre : un dégradé de teintes, ou la couleur choisie quand ce n'en est pas
-/// une de la liste ; un clic ouvre le sélecteur.
+/// Ce que le sélecteur de couleur a rendu.
+#[derive(Default)]
+pub struct Picked {
+    pub color: Option<String>,
+    /// « Ajouter à la palette » a été cliqué.
+    pub add: bool,
+}
+
+/// Le bouton du sélecteur : un dégradé de teintes, ou la couleur choisie quand `on` ;
+/// un clic ouvre le sélecteur. Avec `add`, le sélecteur propose d'ajouter la couleur
+/// à la palette.
 pub fn custom_color(
     ui: &mut Ui,
+    id: &str,
     current: &str,
     on: bool,
     tip: &str,
     height: f32,
-) -> Option<String> {
-    let (cell, resp) = ui.allocate_exact_size(vec2(SWATCH + 4.0, height), Sense::CLICK);
+    add: Option<&str>,
+) -> Picked {
+    // un identifiant fixe : une pastille ajoutée avant ne referme pas le sélecteur ouvert
+    let (cell, _) = ui.allocate_exact_size(vec2(SWATCH + 4.0, height), Sense::hover());
+    let resp = ui.interact(cell, egui::Id::unique(id), Sense::CLICK);
     let resp = resp.on_hover_text(tip);
     let rect = snap(
         ui,
@@ -146,17 +162,84 @@ pub fn custom_color(
         ui.painter().add(hue_strip(rect.shrink(2.0)));
     }
     swatch_frame(ui, rect, on, resp.hovered());
-    let mut picked = None;
+    let mut picked = Picked::default();
     Popup::from_toggle_button_response(&resp)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             if let Some(c) =
                 super::picker::show(ui, resp.id.with("nuancier"), palette::rgb(current))
             {
-                picked = Some(palette::hex(c));
+                picked.color = Some(palette::hex(c));
+            }
+            if let Some(label) = add {
+                ui.add_space(2.0);
+                let mut shapes = Vec::new();
+                let b = ui.add_sized(
+                    [ui.available_width(), 24.0],
+                    egui::Button::new(format!("     {label}")),
+                );
+                let at =
+                    Rect::from_min_size(b.rect.left_center() + vec2(8.0, -7.0), vec2(14.0, 14.0));
+                icons::paint(
+                    &mut shapes,
+                    Icon::Plus,
+                    snap(ui, at),
+                    ui.visuals().text_color(),
+                );
+                ui.painter().extend(shapes);
+                picked.add = b.clicked();
             }
         });
     picked
+}
+
+/// Un bouton carré à icône ; il ne prend pas le focus du clavier, pour qu'Espace reste
+/// à la vue.
+pub fn icon_button(
+    ui: &mut Ui,
+    icon: Icon,
+    tip: &str,
+    on: bool,
+    enabled: bool,
+    size: f32,
+) -> Response {
+    let sense = if enabled {
+        Sense::CLICK
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(vec2(size, size), sense);
+    let resp = resp.on_hover_text(tip);
+    if ui.is_rect_visible(rect) {
+        let v = ui.visuals();
+        let accent = accent(v.dark_mode);
+        let bg = if on {
+            accent.gamma_multiply(0.2)
+        } else if enabled && resp.hovered() {
+            v.widgets.hovered.weak_bg_fill
+        } else {
+            Color32::TRANSPARENT
+        };
+        // une couleur grise opaque : une couleur transparente ferait ressortir chaque
+        // recouvrement du tracé de l'icône
+        let fg = if !enabled {
+            mix(v.panel_fill, v.text_color(), 0.32)
+        } else if on {
+            accent
+        } else {
+            v.text_color()
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, RADIUS, bg);
+        let icon_rect = snap(
+            ui,
+            Rect::from_center_size(rect.center(), vec2(size * 0.57, size * 0.57)),
+        );
+        let mut shapes = Vec::new();
+        icons::paint(&mut shapes, icon, icon_rect, fg);
+        painter.extend(shapes);
+    }
+    resp
 }
 
 /// Un dégradé horizontal de toutes les teintes.

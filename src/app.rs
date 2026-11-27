@@ -40,6 +40,10 @@ pub struct App {
     cache: view::cache::StrokeCache,
     /// Le panneau des réglages est ouvert.
     settings: bool,
+    /// Le nom de palette en cours de saisie.
+    rename: Option<(String, bool)>,
+    /// Un sélecteur était ouvert au début de l'image : le clic qui le referme ne dessine pas.
+    popup_open: bool,
     /// Le canevas à l'écran, pour placer le panneau des réglages dans son coin.
     canvas_rect: egui::Rect,
     /// Poids du fichier, recalculé quand le dessin ou le fond change.
@@ -66,6 +70,8 @@ impl App {
             title: String::new(),
             cache: Default::default(),
             settings: false,
+            rename: None,
+            popup_open: false,
             canvas_rect: egui::Rect::NOTHING,
             weight: (u64::MAX, String::new(), 0),
         };
@@ -107,6 +113,30 @@ impl App {
             Action::Redo => self.ed.redo(),
             Action::Tool(t) => self.ed.set_tool(t),
             Action::Color(c) => self.ed.set_color(&c),
+            Action::Pick(c) => {
+                self.ed.set_color(&c);
+                self.prefs.remember(&c);
+                self.prefs.save();
+            }
+            Action::AddColor => {
+                let c = self.ed.color.clone();
+                if self.prefs.add_color(&c) {
+                    // elle est dans la palette : inutile de la garder à part
+                    if self
+                        .prefs
+                        .custom
+                        .as_deref()
+                        .is_some_and(|x| x.eq_ignore_ascii_case(&c))
+                    {
+                        self.prefs.custom = None;
+                    }
+                    self.prefs.save();
+                }
+            }
+            Action::RemoveColor(c) => {
+                self.prefs.remove_color(&c);
+                self.prefs.save();
+            }
             Action::Size(s) => self.ed.set_size(s),
             Action::Grid => self.toggle_grid(),
             Action::Center => self.ed.recenter(),
@@ -127,7 +157,9 @@ impl App {
             .fixed_pos(corner)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style())
-                    .show(ui, |ui| ui::settings::show(ui, &self.prefs))
+                    .show(ui, |ui| {
+                        ui::settings::show(ui, &self.prefs, &mut self.rename)
+                    })
                     .inner
             })
             .inner;
@@ -136,6 +168,23 @@ impl App {
         }
         for c in changes {
             match c {
+                ui::settings::Change::SelectPalette(i) => {
+                    self.prefs.palette = i;
+                    self.rename = None;
+                }
+                ui::settings::Change::NewPalette => {
+                    let t = crate::i18n::tr();
+                    let n = (self.prefs.palettes.len() + 1).to_string();
+                    let name = t.fill(t.palette_numbered, &[&n]);
+                    self.prefs.new_palette(name.clone());
+                    // on propose tout de suite de la nommer
+                    self.rename = Some((name, false));
+                }
+                ui::settings::Change::RenamePalette(name) => self.prefs.rename_palette(&name),
+                ui::settings::Change::DeletePalette => {
+                    self.prefs.delete_palette();
+                    self.rename = None;
+                }
                 ui::settings::Change::Lang(lang) => {
                     self.prefs.lang = lang;
                     crate::i18n::set(lang);
@@ -161,6 +210,12 @@ impl App {
         let state = toolbar::State {
             tool: self.ed.tool,
             color: &self.ed.color,
+            palette: &self.prefs.active().colors,
+            custom: self
+                .prefs
+                .custom
+                .as_deref()
+                .filter(|c| !self.prefs.active().has(c)),
             size: self.ed.size,
             can_undo: self.ed.hist.can_undo(),
             can_redo: self.ed.hist.can_redo(),
@@ -407,8 +462,11 @@ impl App {
                     if !pressed {
                         self.ed.up(btn);
                     } else if over(pos) {
-                        // un clic sur le canevas referme les réglages, comme dans la version web
-                        self.settings = false;
+                        // un clic qui referme les réglages ou un sélecteur ne dessine pas
+                        if self.settings || self.popup_open {
+                            self.settings = false;
+                            continue;
+                        }
                         let (x, y) = local(pos);
                         self.ed.down(x, y, btn, modifiers.shift, space);
                     }
@@ -476,6 +534,7 @@ fn btn(b: PointerButton) -> Option<Btn> {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.popup_open = egui::Popup::is_any_open(&ctx);
         self.keys(&ctx);
         let (bytes, name) = (self.bytes(), self.file.name());
         let bar = egui::Frame::new()
