@@ -552,7 +552,7 @@ impl eframe::App for App {
             egui::Panel::top("titre")
                 .exact_size(ui::titlebar::HEIGHT)
                 .show_separator_line(false)
-                .frame(egui::Frame::new().fill(ui.visuals().panel_fill))
+                .frame(egui::Frame::new().fill(ui::theme::title_fill(ui.visuals().dark_mode)))
                 .show(ui, |ui| ui::titlebar::show(ui, &title));
         }
         let bar = egui::Frame::new()
