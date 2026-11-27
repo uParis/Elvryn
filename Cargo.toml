@@ -6,6 +6,7 @@ description = "Carnet de croquis à canevas infini"
 
 [dependencies]
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
+kurbo = "0.13"
 rfd = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
