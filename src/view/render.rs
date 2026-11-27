@@ -110,11 +110,13 @@ fn flatten_quad(out: &mut Vec<Pos2>, a: Pos2, c: Pos2, b: Pos2) {
 }
 
 /// Vu de loin, des points serrés à moins de ce pas, en pixels, n'apportent rien.
-const MIN_GAP: f32 = 1.25;
+pub const MIN_GAP: f32 = 1.25;
+/// Pour les petites formes nettes, comme les icônes.
+pub const FINE_GAP: f32 = 0.2;
 
 /// Allège le tracé : un point trop près du précédent gardé est sauté, sauf s'il marque
 /// un angle vif. L'écart avec le tracé complet reste de l'ordre du dixième de pixel.
-fn thin(pts: &[Pos2]) -> Vec<Pos2> {
+fn thin(pts: &[Pos2], gap: f32) -> Vec<Pos2> {
     let mut v: Vec<Pos2> = Vec::with_capacity(pts.len());
     for (i, &p) in pts.iter().enumerate() {
         let Some(&q) = v.last() else {
@@ -125,9 +127,7 @@ fn thin(pts: &[Pos2]) -> Vec<Pos2> {
         let keep = match pts.get(i + 1) {
             // le dernier point reste, sauf doublon exact
             None => d > 1e-6,
-            Some(&next) => {
-                d >= MIN_GAP * MIN_GAP || (d > 1e-6 && next != p && turns(q, p, next, COS_KEEP))
-            }
+            Some(&next) => d >= gap * gap || (d > 1e-6 && next != p && turns(q, p, next, COS_KEEP)),
         };
         if keep {
             v.push(p);
@@ -151,7 +151,18 @@ fn sharp(a: Pos2, b: Pos2, c: Pos2) -> bool {
 
 /// Trace une ligne brisée avec bouts et jointures ronds.
 pub fn stroke_polyline(out: &mut Vec<Shape>, pts: &[Pos2], width: f32, color: Color32) {
-    let v = thin(pts);
+    stroke_polyline_gap(out, pts, width, color, MIN_GAP);
+}
+
+/// Comme [`stroke_polyline`], en ne sautant que les points plus proches que `gap`.
+pub fn stroke_polyline_gap(
+    out: &mut Vec<Shape>,
+    pts: &[Pos2],
+    width: f32,
+    color: Color32,
+    gap: f32,
+) {
+    let v = thin(pts, gap);
     stroke_open(out, &v, width, color);
 }
 
@@ -179,7 +190,12 @@ fn stroke_open(out: &mut Vec<Shape>, v: &[Pos2], width: f32, color: Color32) {
 /// Trace un contour fermé. Sans angle vif, c'est un seul chemin fermé, sans couture ;
 /// sinon on le parcourt depuis un angle vif, où le disque de jointure cache le raccord.
 pub fn stroke_closed(out: &mut Vec<Shape>, pts: &[Pos2], width: f32, color: Color32) {
-    let mut v = thin(pts);
+    stroke_closed_gap(out, pts, width, color, MIN_GAP);
+}
+
+/// Comme [`stroke_closed`], en ne sautant que les points plus proches que `gap`.
+pub fn stroke_closed_gap(out: &mut Vec<Shape>, pts: &[Pos2], width: f32, color: Color32, gap: f32) {
+    let mut v = thin(pts, gap);
     while v.len() > 1 && (v[v.len() - 1] - v[0]).length_sq() < 0.1 {
         v.pop();
     }
@@ -209,7 +225,7 @@ mod tests {
         // des points tous les 0,5 px sur une droite, puis un angle droit
         let mut pts: Vec<Pos2> = (0..=20).map(|i| pos2(i as f32 * 0.5, 0.0)).collect();
         pts.extend((1..=4).map(|i| pos2(10.0, i as f32 * 0.5)));
-        let v = thin(&pts);
+        let v = thin(&pts, MIN_GAP);
         assert_eq!(v.first(), Some(&pos2(0.0, 0.0)));
         assert_eq!(v.last(), Some(&pos2(10.0, 2.0)));
         assert!(v.contains(&pos2(10.0, 0.0)), "l'angle reste");
@@ -222,6 +238,6 @@ mod tests {
         let pts: Vec<Pos2> = (0..10)
             .map(|i| pos2(i as f32 * 2.0, (i % 2) as f32))
             .collect();
-        assert_eq!(thin(&pts), pts);
+        assert_eq!(thin(&pts, MIN_GAP), pts);
     }
 }
