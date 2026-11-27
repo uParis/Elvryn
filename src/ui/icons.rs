@@ -1,68 +1,78 @@
 //! Icônes vectorielles : les tracés de la version web (grille 24 × 24, trait de 1,7, bouts et
-//! jointures ronds), redessinés à chaque image à la taille exacte de l'écran. Aucune image :
-//! elles restent nettes à toutes les tailles et à toutes les densités de pixels.
+//! jointures ronds). Chaque icône devient un document SVG en mémoire, que GPUI rend à la taille
+//! exacte de l'écran : nettes à toutes les tailles, et aucun fichier à côté de l'exécutable.
 
-use std::sync::OnceLock;
+use std::fmt::Write as _;
 
-use eframe::egui::{Color32, IconData, Pos2, Rect, Shape, vec2};
-use kurbo::{BezPath, PathEl, Shape as _};
+macro_rules! icons {
+    ($($icon:ident => $name:literal,)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Icon {
+            $($icon,)*
+        }
 
-use crate::view::render::{FINE_GAP, stroke_closed_gap, stroke_polyline_gap};
+        impl Icon {
+            pub const ALL: &[Icon] = &[$(Icon::$icon,)*];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Icon {
-    New,
-    Open,
-    Save,
-    Png,
-    Undo,
-    Redo,
-    Brush,
-    Rect,
-    Ellipse,
-    Line,
-    Eraser,
-    Select,
-    Hand,
-    Grid,
-    Full,
-    Gear,
-    Center,
-    Plus,
-    Pencil,
-    Trash,
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Icon::$icon => $name,)*
+                }
+            }
+
+            /// Le chemin sous lequel la source d'images sert l'icône.
+            pub fn path(self) -> &'static str {
+                match self {
+                    $(Icon::$icon => concat!("icons/", $name, ".svg"),)*
+                }
+            }
+        }
+    };
+}
+
+icons! {
+    New => "new",
+    Open => "open",
+    Save => "save",
+    Png => "png",
+    Undo => "undo",
+    Redo => "redo",
+    Brush => "brush",
+    Rect => "rect",
+    Ellipse => "ellipse",
+    Line => "line",
+    Eraser => "eraser",
+    Select => "select",
+    Hand => "hand",
+    Grid => "grid",
+    Full => "full",
+    Gear => "gear",
+    Center => "center",
+    Plus => "plus",
+    Pencil => "pencil",
+    Trash => "trash",
+    ChevronDown => "chevron-down",
+    // les symboles des pastilles de la barre de titre
+    Close => "close",
+    Minimize => "minimize",
+    Zoom => "zoom",
+    Restore => "restore",
 }
 
 impl Icon {
-    pub const ALL: [Icon; 20] = [
-        Icon::New,
-        Icon::Open,
-        Icon::Save,
-        Icon::Png,
-        Icon::Undo,
-        Icon::Redo,
-        Icon::Brush,
-        Icon::Rect,
-        Icon::Ellipse,
-        Icon::Line,
-        Icon::Eraser,
-        Icon::Select,
-        Icon::Hand,
-        Icon::Grid,
-        Icon::Full,
-        Icon::Gear,
-        Icon::Center,
-        Icon::Plus,
-        Icon::Pencil,
-        Icon::Trash,
-    ];
+    pub fn from_path(path: &str) -> Option<Icon> {
+        let name = path.strip_prefix("icons/")?.strip_suffix(".svg")?;
+        Icon::ALL.iter().copied().find(|i| i.name() == name)
+    }
 }
 
-/// Un élément SVG : tracé, rectangle arrondi (x, y, largeur, hauteur, rayon) ou cercle.
+/// Un élément SVG : tracé, rectangle arrondi (x, y, largeur, hauteur, rayon), cercle, ou
+/// triangle plein (les symboles d'agrandissement).
 enum El {
     P(&'static str),
-    R(f64, f64, f64, f64, f64),
-    C(f64, f64, f64),
+    R(f32, f32, f32, f32, f32),
+    C(f32, f32, f32),
+    Fill(&'static str),
 }
 
 fn elements(icon: Icon) -> &'static [El] {
@@ -132,93 +142,42 @@ fn elements(icon: Icon) -> &'static [El] {
             P("M4 7h16M10 11v6M14 11v6"),
             P("m6 7 1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"),
         ],
+        Icon::ChevronDown => &[P("m6 9 6 6 6-6")],
+        // symboles des pastilles : dessinés plus gras, pour une pastille de 12 px
+        Icon::Close => &[P("M7 7l10 10M17 7 7 17")],
+        Icon::Minimize => &[P("M6 12h12")],
+        Icon::Zoom => &[Fill("M6 6h8L6 14z"), Fill("M18 18h-8l8-8z")],
+        Icon::Restore => &[Fill("M13 13H6l7-7z"), Fill("M11 11h7l-7 7z")],
     }
 }
 
-/// Une ligne brisée dans la grille 24 × 24, et si elle se referme.
-struct Outline {
-    pts: Vec<[f32; 2]>,
-    closed: bool,
+/// Les symboles des pastilles ont un trait plus épais que les icônes de la barre.
+fn stroke_width(icon: Icon) -> f32 {
+    match icon {
+        Icon::Close | Icon::Minimize => 3.2,
+        _ => 1.7,
+    }
 }
 
-/// Tolérance d'aplatissement des courbes, en unités de la grille : 1/50 de pixel à 24 px.
-const TOLERANCE: f64 = 0.02;
-
-fn outlines(icon: Icon) -> &'static [Outline] {
-    static ALL: OnceLock<Vec<Vec<Outline>>> = OnceLock::new();
-    let all = ALL.get_or_init(|| Icon::ALL.iter().map(|&i| build(i)).collect());
-    let index = Icon::ALL.iter().position(|&i| i == icon).unwrap_or(0);
-    &all[index]
-}
-
-fn build(icon: Icon) -> Vec<Outline> {
-    let mut out = Vec::new();
+/// Le document SVG d'une icône. GPUI ne garde que sa forme et la teinte à l'affichage.
+pub fn svg(icon: Icon) -> String {
+    let mut out = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="{}" stroke-linecap="round" stroke-linejoin="round">"#,
+        stroke_width(icon)
+    );
     for el in elements(icon) {
-        let path = match *el {
-            El::P(d) => BezPath::from_svg(d).unwrap_or_default(),
-            El::R(x, y, w, h, r) => {
-                kurbo::RoundedRect::new(x, y, x + w, y + h, r).to_path(TOLERANCE)
-            }
-            El::C(cx, cy, r) => kurbo::Circle::new((cx, cy), r).to_path(TOLERANCE),
+        let _ = match *el {
+            El::P(d) => write!(out, r#"<path d="{d}"/>"#),
+            El::R(x, y, w, h, r) => write!(
+                out,
+                r#"<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}"/>"#
+            ),
+            El::C(cx, cy, r) => write!(out, r#"<circle cx="{cx}" cy="{cy}" r="{r}"/>"#),
+            El::Fill(d) => write!(out, r#"<path d="{d}" fill="black" stroke="none"/>"#),
         };
-        let mut cur: Option<Outline> = None;
-        kurbo::flatten(path, TOLERANCE, |e| match e {
-            PathEl::MoveTo(p) => {
-                out.extend(cur.take());
-                cur = Some(Outline {
-                    pts: vec![[p.x as f32, p.y as f32]],
-                    closed: false,
-                });
-            }
-            PathEl::LineTo(p) => {
-                if let Some(c) = cur.as_mut() {
-                    c.pts.push([p.x as f32, p.y as f32]);
-                }
-            }
-            PathEl::ClosePath => {
-                if let Some(mut c) = cur.take() {
-                    c.closed = true;
-                    let first = c.pts[0];
-                    out.push(c);
-                    // un tracé qui continue après « z » repart du début du sous-tracé
-                    cur = Some(Outline {
-                        pts: vec![first],
-                        closed: false,
-                    });
-                }
-            }
-            _ => {}
-        });
-        out.extend(cur.take().filter(|c| c.pts.len() > 1));
     }
+    out.push_str("</svg>");
     out
-}
-
-/// Dessine l'icône dans le carré `rect`.
-pub fn paint(out: &mut Vec<Shape>, icon: Icon, rect: Rect, color: Color32) {
-    let s = rect.width() / 24.0;
-    let width = 1.7 * s;
-    for o in outlines(icon) {
-        let pts: Vec<Pos2> = o
-            .pts
-            .iter()
-            .map(|p| rect.min + vec2(p[0] * s, p[1] * s))
-            .collect();
-        if o.closed {
-            stroke_closed_gap(out, &pts, width, color, FINE_GAP);
-        } else {
-            stroke_polyline_gap(out, &pts, width, color, FINE_GAP);
-        }
-    }
-}
-
-/// L'icône de la fenêtre et de la barre des tâches, dessinée au lancement.
-pub fn app_icon(size: u32) -> IconData {
-    IconData {
-        rgba: super::app_icon::rgba(size),
-        width: size,
-        height: size,
-    }
 }
 
 #[cfg(test)]
@@ -226,33 +185,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_icon_parses_and_stays_in_its_grid() {
-        for icon in Icon::ALL {
-            let o = outlines(icon);
-            assert!(!o.is_empty(), "{icon:?} est vide");
-            for p in o.iter().flat_map(|o| &o.pts) {
-                assert!(
-                    (0.5..=23.5).contains(&p[0]) && (0.5..=23.5).contains(&p[1]),
-                    "{icon:?} sort de la grille : {p:?}"
-                );
-            }
+    fn every_icon_has_a_document_and_a_path() {
+        for &icon in Icon::ALL {
+            let s = svg(icon);
+            assert!(s.starts_with("<svg") && s.ends_with("</svg>"));
+            assert!(s.contains("<path") || s.contains("<rect") || s.contains("<circle"));
+            assert_eq!(Icon::from_path(icon.path()), Some(icon));
         }
     }
 
     #[test]
-    fn curves_are_smooth_enough_at_any_size() {
-        // le cercle de l'ellipse : assez de segments pour rester rond même agrandi
-        let o = &outlines(Icon::Ellipse)[0];
-        assert!(o.closed);
-        assert!(o.pts.len() >= 24);
-    }
-
-    #[test]
-    fn the_window_icon_is_drawn() {
-        let icon = app_icon(64);
-        assert_eq!(icon.rgba.len(), 64 * 64 * 4);
-        let px = |x: usize, y: usize| &icon.rgba[(y * 64 + x) * 4..(y * 64 + x) * 4 + 4];
-        assert_eq!(px(0, 0)[3], 0, "coin transparent");
-        assert_eq!(px(32, 4), [0x20, 0x21, 0x24, 255], "fond ardoise");
+    fn unknown_paths_are_not_icons() {
+        assert_eq!(Icon::from_path("icons/nope.svg"), None);
+        assert_eq!(Icon::from_path("brush.svg"), None);
     }
 }

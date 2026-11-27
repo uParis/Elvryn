@@ -1,28 +1,40 @@
 //! Barre d'état : zoom, éléments et points, poids estimé, nom du fichier.
 
-use eframe::egui::Ui;
+use gpui_kit::{Context, IntoElement, ParentElement, Styled, div, px};
 
-use crate::editor::Editor;
+use crate::app::Elvryn;
 use crate::i18n::{Texts, tr};
 
-pub fn show(ui: &mut Ui, ed: &Editor, bytes: usize, name: &str) {
-    let t = tr();
-    let n = ed.doc.objs.len();
-    let pts = ed.doc.point_count();
-    ui.horizontal_centered(|ui| {
-        ui.spacing_mut().item_spacing.x = 18.0;
-        ui.style_mut().override_text_style = Some(eframe::egui::TextStyle::Small);
-        ui.visuals_mut().override_text_color = Some(ui.visuals().weak_text_color());
-        ui.label(format!("{} %", (ed.cam.z * 100.0).round()));
-        ui.label(format!(
-            "{} · {} {}",
-            t.count(n),
-            thousands(pts, t),
-            t.points
-        ));
-        ui.label(format!("≈ {}", file_size(bytes, t)));
-        ui.label(name);
-    });
+impl Elvryn {
+    pub fn status_bar(&mut self, _: &mut Context<Self>) -> impl IntoElement {
+        let c = self.colors();
+        let t = tr();
+        let bytes = self.bytes();
+        let n = self.ed.doc.objs.len();
+        let pts = self.ed.doc.point_count();
+        div()
+            .flex_none()
+            .h(px(26.0))
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .gap(px(18.0))
+            .bg(c.panel)
+            .border_t_1()
+            .border_color(c.line)
+            .text_size(px(11.5))
+            .text_color(c.weak)
+            .whitespace_nowrap()
+            .child(format!("{} %", (self.ed.cam.z * 100.0).round()))
+            .child(format!(
+                "{} · {} {}",
+                t.count(n),
+                thousands(pts, t),
+                t.points
+            ))
+            .child(format!("≈ {}", file_size(bytes, t)))
+            .child(self.file.name())
+    }
 }
 
 /// 12345 → « 12 345 » en français, « 12,345 » en anglais.

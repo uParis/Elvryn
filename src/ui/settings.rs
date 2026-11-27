@@ -1,24 +1,22 @@
-//! Le panneau des réglages : langue, thème, lissage, fond, raccourcis.
+//! Le panneau des réglages : palettes, langue, thème, lissage, fond, raccourcis.
 
-use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Stroke, Ui, vec2};
+use gpui_kit::component::Sizable;
+use gpui_kit::component::input::Input;
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::{
+    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, StatefulInteractiveElement, Styled, Window, anchored, deferred,
+    div, px, svg,
+};
 
 use super::icons::Icon;
 use super::palette::{self, BACKGROUNDS};
-use super::theme::{RADIUS, accent};
-use super::widgets::{custom_color, icon_button, swatch};
+use super::theme::{Colors, RADIUS};
+use super::toolbar::popup_shadow;
+use super::widgets::{choice, icon_button, kbd, picker_swatch, swatch, switch, tip};
+use crate::app::{Elvryn, Popup, Target};
 use crate::i18n::{Lang, tr};
-use crate::prefs::{Palette, Prefs, ThemeChoice};
-
-pub enum Change {
-    SelectPalette(usize),
-    NewPalette,
-    RenamePalette(String),
-    DeletePalette,
-    Lang(Lang),
-    Theme(ThemeChoice),
-    Smooth(bool),
-    Bg(String),
-}
+use crate::prefs::{Palette, ThemeChoice};
 
 /// Le nom affiché d'une palette ; la classique est nommée dans la langue choisie.
 pub fn palette_name(p: &Palette) -> String {
@@ -29,203 +27,352 @@ pub fn palette_name(p: &Palette) -> String {
     }
 }
 
-/// `rename` garde le nom en cours de saisie, et s'il a déjà pris le clavier.
-pub fn show(ui: &mut Ui, prefs: &Prefs, rename: &mut Option<(String, bool)>) -> Vec<Change> {
-    let t = tr();
-    let mut out = Vec::new();
-    ui.set_width(310.0);
-    ui.label(RichText::new(t.settings).heading());
-    ui.add_space(4.0);
-
-    row(ui, t.palette, |ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        let many = prefs.palettes.len() > 1;
-        if icon_button(ui, Icon::Trash, t.delete_palette, false, many, 24.0).clicked() {
-            out.push(Change::DeletePalette);
-        }
-        let renaming = rename.is_some();
-        if icon_button(ui, Icon::Pencil, t.rename_palette, renaming, true, 24.0).clicked() {
-            *rename = (!renaming).then(|| (palette_name(prefs.active()), false));
-        }
-        if icon_button(ui, Icon::Plus, t.new_palette, false, true, 24.0).clicked() {
-            out.push(Change::NewPalette);
-        }
-        ui.add_space(4.0);
-        egui::ComboBox::from_id_salt("palette")
-            .width(130.0)
-            .selected_text(palette_name(prefs.active()))
-            .show_ui(ui, |ui| {
-                for (i, p) in prefs.palettes.iter().enumerate() {
-                    let on = i == prefs.palette;
-                    if ui.selectable_label(on, palette_name(p)).clicked() && !on {
-                        out.push(Change::SelectPalette(i));
-                    }
-                }
-            });
-    });
-    if let Some((text, focused)) = rename {
-        let edit = ui.add(
-            egui::TextEdit::singleline(text)
-                .desired_width(f32::INFINITY)
-                .char_limit(40),
-        );
-        if !*focused {
-            edit.request_focus();
-            *focused = true;
-        }
-        if edit.lost_focus() {
-            if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                out.push(Change::RenamePalette(text.clone()));
-            }
-            *rename = None;
-        }
-    }
-    if prefs.active().colors.is_empty() {
-        ui.label(RichText::new(t.empty_palette).small().weak());
-    }
-    row(ui, t.language, |ui| {
-        for lang in Lang::ALL.iter().rev() {
-            if choice(ui, prefs.lang == *lang, lang.native()) {
-                out.push(Change::Lang(*lang));
-            }
-        }
-    });
-    row(ui, t.theme, |ui| {
-        let themes = [
-            (ThemeChoice::Dark, t.theme_dark),
-            (ThemeChoice::Light, t.theme_light),
-            (ThemeChoice::System, t.theme_system),
-        ];
-        for (theme, label) in themes {
-            if choice(ui, prefs.theme == theme, label) {
-                out.push(Change::Theme(theme));
-            }
-        }
-    });
-    row(ui, t.smooth, |ui| {
-        if let Some(v) = switch(ui, prefs.smooth, t.smooth) {
-            out.push(Change::Smooth(v));
-        }
-    });
-    row(ui, t.background, |ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        // de droite à gauche : la couleur libre en dernier à droite
-        let preset = BACKGROUNDS.iter().any(|h| prefs.bg.eq_ignore_ascii_case(h));
-        let picked = custom_color(
-            ui,
-            "fond-libre",
-            &prefs.bg,
-            !preset,
-            t.other_background,
-            24.0,
-            None,
-        );
-        if let Some(c) = picked.color {
-            out.push(Change::Bg(c));
-        }
-        for (i, hex) in BACKGROUNDS.iter().enumerate().rev() {
-            let on = prefs.bg.eq_ignore_ascii_case(hex);
-            if swatch(ui, palette::rgb(hex), on, t.backgrounds[i], 24.0).clicked() {
-                out.push(Change::Bg((*hex).into()));
-            }
-        }
-    });
-
-    ui.add_space(4.0);
-    ui.separator();
-    ui.label(RichText::new(t.shortcuts).small().weak());
-    ui.add_space(2.0);
-    let ctrl = |k: &str| format!("Ctrl + {k}");
-    let keys: [(String, &str); 18] = [
-        ("B".into(), t.brush),
-        ("R".into(), t.rect),
-        ("C".into(), t.ellipse),
-        ("L".into(), t.line),
-        ("E".into(), t.eraser),
-        ("S".into(), t.select),
-        (t.key_space.into(), t.hand),
-        (t.key_wheel.into(), t.zoom),
-        (t.key_shift.into(), t.perfect_shape),
-        (t.key_delete.into(), t.delete),
-        (ctrl("A"), t.select_all),
-        (t.key_escape.into(), t.deselect),
-        (ctrl("Z"), t.undo),
-        (ctrl("Y"), t.redo),
-        ("G".into(), t.grid),
-        ("0".into(), t.center),
-        ("F".into(), t.fullscreen),
-        (ctrl("S"), t.save),
-    ];
-    egui::Grid::new("raccourcis")
-        .num_columns(4)
-        .spacing(vec2(8.0, 6.0))
-        .show(ui, |ui| {
-            for pair in keys.chunks(2) {
-                for (k, what) in pair {
-                    kbd(ui, k);
-                    ui.label(RichText::new(*what).small());
-                }
-                ui.end_row();
-            }
-        });
-    out
-}
-
 /// Un intitulé à gauche, son réglage à droite.
-pub fn row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.set_min_height(28.0);
-        ui.label(label);
-        ui.with_layout(Layout::right_to_left(Align::Center), add);
-    });
+fn row(label: &str, right: impl IntoElement) -> impl IntoElement {
+    div()
+        .min_h(px(28.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .child(div().flex_none().child(label.to_string()))
+        .child(div().flex().items_center().gap(px(2.0)).child(right))
 }
 
-/// Une option d'un choix exclusif ; vrai quand on la choisit.
-fn choice(ui: &mut Ui, on: bool, label: &str) -> bool {
-    ui.selectable_label(on, label).clicked() && !on
-}
+impl Elvryn {
+    pub fn settings_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let c = self.colors();
+        let t = tr();
+        let many = self.prefs.palettes.len() > 1;
+        let renaming = self.rename.is_some();
 
-/// Un interrupteur ; rend la nouvelle valeur quand on le bascule.
-fn switch(ui: &mut Ui, on: bool, name: &str) -> Option<bool> {
-    let size = vec2(34.0, 18.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::CLICK);
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), on, name));
-    let t = ui.ctx().animate_bool_responsive(resp.id, on);
-    let v = ui.visuals();
-    let track = if on {
-        accent(v.dark_mode)
-    } else {
-        v.widgets.inactive.bg_fill
-    };
-    let p = ui.painter();
-    p.rect_filled(rect, RADIUS, track);
-    let knob = egui::Rect::from_center_size(
-        egui::pos2(
-            egui::lerp((rect.left() + 9.0)..=(rect.right() - 9.0), t),
-            rect.center().y,
-        ),
-        vec2(12.0, 12.0),
-    );
-    p.rect_filled(knob, RADIUS - 1, Color32::WHITE);
-    if resp.hovered() {
-        p.rect_stroke(
-            rect,
-            RADIUS,
-            Stroke::new(1.0, v.weak_text_color()),
-            egui::StrokeKind::Outside,
+        // la palette : la liste, et de quoi en créer, renommer, supprimer
+        let palettes = div()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .child(self.palette_select(&c, cx))
+            .child(div().w(px(4.0)))
+            .child(
+                icon_button("nouvelle-palette", Icon::Plus, false, true, 24.0, &c)
+                    .tooltip(tip(t.new_palette))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        let t = tr();
+                        let n = (this.prefs.palettes.len() + 1).to_string();
+                        this.prefs.new_palette(t.fill(t.palette_numbered, &[&n]));
+                        this.prefs.save();
+                        // on propose tout de suite de la nommer
+                        this.start_rename(window, cx);
+                    })),
+            )
+            .child(
+                icon_button("renommer-palette", Icon::Pencil, renaming, true, 24.0, &c)
+                    .tooltip(tip(t.rename_palette))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        if this.rename.is_some() {
+                            this.end_rename(false, window, cx);
+                        } else {
+                            this.start_rename(window, cx);
+                        }
+                    })),
+            )
+            .child(
+                icon_button("supprimer-palette", Icon::Trash, false, many, 24.0, &c)
+                    .tooltip(tip(t.delete_palette))
+                    .when(many, |d| {
+                        d.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.prefs.delete_palette();
+                            this.prefs.save();
+                            this.end_rename(false, window, cx);
+                            cx.notify();
+                        }))
+                    }),
+            );
+
+        let lang = div()
+            .flex()
+            .gap(px(2.0))
+            .children(Lang::ALL.into_iter().map(|lang| {
+                choice(
+                    ("langue", lang as usize),
+                    lang.native(),
+                    self.prefs.lang == lang,
+                    &c,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.prefs.lang = lang;
+                    crate::i18n::set(lang);
+                    this.prefs.save();
+                    cx.notify();
+                }))
+            }));
+
+        let themes = [
+            (ThemeChoice::System, t.theme_system),
+            (ThemeChoice::Light, t.theme_light),
+            (ThemeChoice::Dark, t.theme_dark),
+        ];
+        let theme = div()
+            .flex()
+            .gap(px(2.0))
+            .children(themes.into_iter().map(|(th, label)| {
+                choice(("theme", th as usize), label, self.prefs.theme == th, &c).on_click(
+                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.prefs.theme = th;
+                        this.prefs.save();
+                        this.apply_theme(window, cx);
+                    }),
+                )
+            }));
+
+        let smooth = switch("lissage", self.prefs.smooth, &c).on_click(cx.listener(
+            |this, _: &ClickEvent, _, cx| {
+                this.prefs.smooth = !this.prefs.smooth;
+                this.ed.smooth = this.prefs.smooth;
+                this.prefs.save();
+                cx.notify();
+            },
+        ));
+
+        let preset = BACKGROUNDS
+            .iter()
+            .any(|h| self.prefs.bg.eq_ignore_ascii_case(h));
+        let mut bgs: Vec<AnyElement> = BACKGROUNDS
+            .iter()
+            .enumerate()
+            .map(|(i, h)| {
+                let on = self.prefs.bg.eq_ignore_ascii_case(h);
+                swatch(("fond", i), palette::rgb(h), on, 24.0, &c)
+                    .tooltip(tip(t.backgrounds[i]))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.prefs.bg = (*h).into();
+                        this.fit_ink();
+                        this.prefs.save();
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let open = self.popup == Some(Popup::Picker(Target::Background));
+        bgs.push(
+            div()
+                .relative()
+                .child(
+                    picker_swatch(
+                        "fond-libre",
+                        palette::rgb(&self.prefs.bg),
+                        !preset,
+                        24.0,
+                        &c,
+                    )
+                    .when(!open, |d| d.tooltip(tip(t.other_background)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            if this.dismissed.take() != Some(ev.position) {
+                                this.toggle_picker(Target::Background, window, cx);
+                            }
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .when(open, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(28.0))
+                            .right_0()
+                            .child(self.picker_popup(Target::Background, window, cx)),
+                    )
+                })
+                .into_any_element(),
         );
-    }
-    resp.clicked().then_some(!on)
-}
 
-/// Une touche du clavier, dessinée comme une petite capsule.
-fn kbd(ui: &mut Ui, key: &str) {
-    let v = ui.visuals();
-    let text = RichText::new(key).small().color(v.text_color());
-    let frame = egui::Frame::new()
-        .fill(v.widgets.inactive.bg_fill)
-        .stroke(v.widgets.noninteractive.bg_stroke)
-        .corner_radius(RADIUS)
-        .inner_margin(egui::Margin::symmetric(5, 1));
-    frame.show(ui, |ui| ui.label(text));
+        let ctrl = |k: &str| format!("Ctrl + {k}");
+        let keys: [(String, &str); 18] = [
+            ("B".into(), t.brush),
+            ("R".into(), t.rect),
+            ("C".into(), t.ellipse),
+            ("L".into(), t.line),
+            ("E".into(), t.eraser),
+            ("S".into(), t.select),
+            (t.key_space.into(), t.hand),
+            (t.key_wheel.into(), t.zoom),
+            (t.key_shift.into(), t.perfect_shape),
+            (t.key_delete.into(), t.delete),
+            (ctrl("A"), t.select_all),
+            (t.key_escape.into(), t.deselect),
+            (ctrl("Z"), t.undo),
+            (ctrl("Y"), t.redo),
+            ("G".into(), t.grid),
+            ("0".into(), t.center),
+            ("F".into(), t.fullscreen),
+            (ctrl("S"), t.save),
+        ];
+        let shortcuts = div()
+            .grid()
+            .grid_cols(2)
+            .gap_x(px(12.0))
+            .gap_y(px(6.0))
+            .children(keys.into_iter().map(|(k, what)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(kbd(k, &c))
+                    .child(div().text_size(px(11.5)).child(what))
+            }));
+
+        div()
+            .id("reglages")
+            .occlude()
+            .absolute()
+            .top(px(8.0))
+            .right(px(8.0))
+            .w(px(338.0))
+            .p(px(14.0))
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .bg(c.popup)
+            .border_1()
+            .border_color(c.popup_line)
+            .rounded(RADIUS)
+            .shadow(popup_shadow(&c))
+            .child(
+                div()
+                    .text_size(px(15.0))
+                    .font_weight(FontWeight::BOLD)
+                    .pb(px(4.0))
+                    .child(t.settings),
+            )
+            .child(row(t.palette, palettes))
+            .when_some(self.rename.as_ref().map(|(i, _)| i.clone()), |d, input| {
+                d.child(Input::new(&input).small())
+            })
+            .when(self.prefs.active().colors.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(c.weak)
+                        .child(t.empty_palette),
+                )
+            })
+            .child(row(t.language, lang))
+            .child(row(t.theme, theme))
+            .child(row(t.smooth, smooth))
+            .child(row(t.background, div().flex().gap(px(2.0)).children(bgs)))
+            .child(div().my(px(4.0)).h(px(1.0)).bg(c.line))
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(c.weak)
+                    .child(t.shortcuts),
+            )
+            .child(shortcuts)
+    }
+
+    /// La liste déroulante des palettes.
+    fn palette_select(&mut self, c: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
+        let open = self.popup == Some(Popup::Palettes);
+        let hover = c.hover;
+        let field = c.field;
+        let list = open.then(|| {
+            let items = self.prefs.palettes.iter().enumerate().map(|(i, p)| {
+                let on = i == self.prefs.palette;
+                let accent = c.on();
+                div()
+                    .id(("palette", i))
+                    .h(px(24.0))
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .rounded(RADIUS)
+                    .whitespace_nowrap()
+                    .when(on, |d| d.bg(accent))
+                    .when(!on, |d| d.hover(move |s| s.bg(hover)))
+                    .child(palette_name(p))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.prefs.palette = i;
+                        this.prefs.save();
+                        this.popup = None;
+                        this.end_rename(false, window, cx);
+                        cx.notify();
+                    }))
+            });
+            deferred(
+                anchored().snap_to_window_with_margin(px(8.0)).child(
+                    div()
+                        .id("liste-des-palettes")
+                        .occlude()
+                        .mt(px(2.0))
+                        .min_w(px(130.0))
+                        .p(px(4.0))
+                        .bg(c.popup)
+                        .border_1()
+                        .border_color(c.popup_line)
+                        .rounded(RADIUS)
+                        .shadow(popup_shadow(c))
+                        .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                            this.popup = None;
+                            this.dismissed = Some(ev.position);
+                            cx.notify();
+                        }))
+                        .children(items),
+                ),
+            )
+            .with_priority(2)
+        });
+        div()
+            .relative()
+            .child(
+                div()
+                    .id("choix-de-palette")
+                    .w(px(130.0))
+                    .h(px(24.0))
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(4.0))
+                    .rounded(RADIUS)
+                    .bg(field)
+                    .hover(move |s| s.bg(hover))
+                    .child(
+                        div()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(palette_name(self.prefs.active())),
+                    )
+                    .child(
+                        svg()
+                            .path(Icon::ChevronDown.path())
+                            .size(px(14.0))
+                            .flex_none()
+                            .text_color(c.weak),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                            if this.dismissed.take() != Some(ev.position) {
+                                this.popup = match this.popup {
+                                    Some(Popup::Palettes) => None,
+                                    _ => Some(Popup::Palettes),
+                                };
+                            }
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .when_some(list, |d, list| {
+                d.child(div().absolute().top(px(24.0)).left_0().child(list))
+            })
+    }
 }

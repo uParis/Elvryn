@@ -1,81 +1,168 @@
-//! L'application : la fenêtre, le clavier, la souris, les fichiers.
+//! L'application : l'état, le clavier, les fichiers, et la fenêtre qui assemble le tout.
 
 use std::path::PathBuf;
 
-use eframe::egui::{
-    self, CursorIcon, Event, Key, MouseWheelUnit, PointerButton, Pos2, Sense, Ui, ViewportCommand,
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::{
+    AppContext, Bounds, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, KeyUpEvent, ParentElement, Pixels, Point, Render, Styled, Subscription, Window,
+    WindowAppearance, div, px,
 };
 
 use crate::camera::Camera;
+use crate::canvas::Sheet;
 use crate::doc::format::{self, Sketch};
-use crate::editor::{Btn, Editor};
+use crate::editor::Editor;
 use crate::export;
 use crate::files::{self, File};
+use crate::i18n::tr;
 use crate::prefs::Prefs;
 use crate::tools::Tool;
-use crate::ui::toolbar::{self, Action};
-use crate::ui::{self, dialog, palette, status};
-use crate::view;
-
-/// Un cran de molette, en pixels comme le navigateur le compte.
-const WHEEL_LINE: f64 = 100.0;
+use crate::ui::palette;
+use crate::ui::theme::{self, Colors, FONT};
 
 /// Ce qui attend une réponse à « Enregistrer les modifications ? ».
-#[derive(Clone)]
-enum Pending {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pending {
     New,
-    Open(Option<PathBuf>),
+    Open,
     Quit,
 }
 
-pub struct App {
-    ed: Editor,
-    prefs: Prefs,
-    hover: Option<Pos2>,
-    file: File,
-    pending: Option<Pending>,
-    error: Option<String>,
-    quitting: bool,
-    title: String,
-    cache: view::cache::StrokeCache,
-    /// Le panneau des réglages est ouvert.
-    settings: bool,
-    /// Le nom de palette en cours de saisie.
-    rename: Option<(String, bool)>,
-    /// Un sélecteur était ouvert au début de l'image : le clic qui le referme ne dessine pas.
-    popup_open: bool,
-    /// Le canevas à l'écran, pour placer le panneau des réglages dans son coin.
-    canvas_rect: egui::Rect,
-    /// Poids du fichier, recalculé quand le dessin ou le fond change.
-    weight: (u64, String, usize),
+/// Ce que l'on règle avec le sélecteur de couleur.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Ink,
+    Background,
 }
 
-impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        // Ctrl + 0 et compagnie ne doivent pas zoomer l'interface
-        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+/// Les fenêtres flottantes ; une seule à la fois.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Popup {
+    Picker(Target),
+    /// Le menu d'une pastille de la palette (clic droit), à cette position.
+    Swatch {
+        hex: String,
+        at: Point<Pixels>,
+    },
+    /// La liste des palettes, dans les réglages.
+    Palettes,
+}
+
+/// Ce que la souris fait glisser hors du canevas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drag {
+    Size,
+    Square(Target),
+    Hue(Target),
+}
+
+/// Le sélecteur de couleur : la teinte survit quand la couleur passe au gris.
+pub struct Picker {
+    pub hsv: [f32; 3],
+    /// La couleur qu'il affiche ; si elle change ailleurs, il repart d'elle.
+    pub shown: String,
+    pub input: Entity<InputState>,
+}
+
+pub struct Elvryn {
+    pub ed: Editor,
+    pub prefs: Prefs,
+    pub file: File,
+    pub focus: FocusHandle,
+    pub sheet: Entity<Sheet>,
+    sheet_key: Option<SheetKey>,
+    /// Le canevas à l'écran, et la souris quand elle le survole.
+    pub canvas: Bounds<Pixels>,
+    pub hover: Option<Point<Pixels>>,
+    /// Espace est enfoncée : la souris déplace la vue.
+    pub space: bool,
+    pub settings: bool,
+    pub popup: Option<Popup>,
+    /// Une fenêtre flottante vient d'être refermée par ce clic : il ne fait rien d'autre.
+    pub dismissed: Option<Point<Pixels>>,
+    pub drag: Option<Drag>,
+    pub picker: Picker,
+    /// Le nom de palette en cours de saisie.
+    pub rename: Option<(Entity<InputState>, Subscription)>,
+    pub pending: Option<Pending>,
+    pub error: Option<String>,
+    quitting: bool,
+    pub title: String,
+    /// Poids du fichier, recalculé quand le dessin ou le fond change.
+    weight: (u64, String, usize),
+    system_dark: bool,
+    _subs: Vec<Subscription>,
+}
+
+/// Ce qui oblige la couche des traits à se redessiner.
+#[derive(Clone, PartialEq)]
+struct SheetKey {
+    scene: (u64, u64),
+    cam: (u64, u64, u64),
+    bg: String,
+    grid: bool,
+}
+
+impl Elvryn {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let prefs = Prefs::load();
         crate::i18n::set(prefs.lang);
-        crate::ui::theme::install(&cc.egui_ctx, prefs.theme);
-        crate::ui::window_frame::install(cc);
+        crate::platform::install(window);
         let mut ed = Editor::new();
         ed.smooth = prefs.smooth;
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("#rrggbb"));
+        let subs = vec![
+            cx.subscribe_in(&input, window, Self::hex_typed),
+            cx.observe_window_appearance(window, |this, window, cx| {
+                this.system_dark = is_dark(window.appearance());
+                this.apply_theme(window, cx);
+            }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.ed.finish();
+                    this.space = false;
+                }
+                cx.notify();
+            }),
+        ];
+        let this = cx.entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            this.update(cx, |this, cx| this.should_close(window, cx))
+        });
         let mut app = Self {
             ed,
             prefs,
-            hover: None,
             file: File::default(),
+            focus,
+            sheet: cx.new(|_| Sheet::default()),
+            sheet_key: None,
+            canvas: Bounds::default(),
+            hover: None,
+            space: false,
+            settings: false,
+            popup: None,
+            dismissed: None,
+            drag: None,
+            picker: Picker {
+                hsv: [0.0, 0.0, 1.0],
+                shown: String::new(),
+                input,
+            },
+            rename: None,
             pending: None,
             error: None,
             quitting: false,
             title: String::new(),
-            cache: Default::default(),
-            settings: false,
-            rename: None,
-            popup_open: false,
-            canvas_rect: egui::Rect::NOTHING,
             weight: (u64::MAX, String::new(), 0),
+            system_dark: is_dark(window.appearance()),
+            _subs: subs,
         };
+        app.apply_theme(window, cx);
         app.fit_ink();
         // « Ouvrir avec » et le double-clic passent le fichier en argument
         if let Some(path) = std::env::args_os().nth(1) {
@@ -84,151 +171,49 @@ impl App {
         app
     }
 
+    pub fn colors(&self) -> Colors {
+        Colors::new(theme::is_dark(self.prefs.theme, self.system_dark))
+    }
+
+    /// Les champs de saisie et les infobulles suivent le thème de l'application.
+    pub fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let c = self.colors();
+        let mode = if c.dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        Theme::change(mode, Some(window), cx);
+        let t = Theme::global_mut(cx);
+        t.font_family = FONT.into();
+        t.font_size = px(13.0);
+        t.radius = theme::RADIUS;
+        t.background = c.popup;
+        t.foreground = c.text;
+        t.ring = c.accent;
+        t.primary = c.accent;
+        t.border = c.popup_line;
+        t.input = c.popup_line;
+        t.popover = c.popup;
+        t.popover_foreground = c.text;
+        cx.notify();
+    }
+
     /// Un trait blanc sur du papier ne se voit pas : la couleur suit le fond.
-    fn fit_ink(&mut self) {
+    pub fn fit_ink(&mut self) {
         if let Some(ink) = palette::ink_for(&self.ed.color, &self.prefs.bg) {
             // sans toucher à la sélection
             self.ed.color = ink.into();
         }
     }
 
-    fn toggle_fullscreen(ctx: &egui::Context) {
-        let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
-        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!full));
-    }
-
-    fn toggle_grid(&mut self) {
+    pub fn toggle_grid(&mut self) {
         self.prefs.grid = !self.prefs.grid;
         self.prefs.save();
     }
 
-    fn apply(&mut self, ctx: &egui::Context, action: Action) {
-        match action {
-            Action::New => self.request(ctx, Pending::New),
-            Action::Open => self.request(ctx, Pending::Open(None)),
-            Action::Save => {
-                self.save();
-            }
-            Action::Png => self.export_png(),
-            Action::Undo => self.ed.undo(),
-            Action::Redo => self.ed.redo(),
-            Action::Tool(t) => self.ed.set_tool(t),
-            Action::Color(c) => self.ed.set_color(&c),
-            Action::Pick(c) => {
-                self.ed.set_color(&c);
-                self.prefs.remember(&c);
-                self.prefs.save();
-            }
-            Action::AddColor => {
-                let c = self.ed.color.clone();
-                if self.prefs.add_color(&c) {
-                    // elle est dans la palette : inutile de la garder à part
-                    if self
-                        .prefs
-                        .custom
-                        .as_deref()
-                        .is_some_and(|x| x.eq_ignore_ascii_case(&c))
-                    {
-                        self.prefs.custom = None;
-                    }
-                    self.prefs.save();
-                }
-            }
-            Action::RemoveColor(c) => {
-                self.prefs.remove_color(&c);
-                self.prefs.save();
-            }
-            Action::Size(s) => self.ed.set_size(s),
-            Action::Grid => self.toggle_grid(),
-            Action::Center => self.ed.recenter(),
-            Action::Full => Self::toggle_fullscreen(ctx),
-            Action::Settings => self.settings = !self.settings,
-        }
-    }
-
-    /// Le panneau des réglages, dans le coin haut droit du canevas.
-    fn settings_panel(&mut self, ctx: &egui::Context) {
-        if !self.settings {
-            return;
-        }
-        let corner = self.canvas_rect.right_top() + egui::vec2(-8.0, 8.0);
-        let changes = egui::Area::new(egui::Id::unique("reglages"))
-            .order(egui::Order::Foreground)
-            .pivot(egui::Align2::RIGHT_TOP)
-            .fixed_pos(corner)
-            .show(ctx, |ui| {
-                egui::Frame::popup(ui.style())
-                    .show(ui, |ui| {
-                        ui::settings::show(ui, &self.prefs, &mut self.rename)
-                    })
-                    .inner
-            })
-            .inner;
-        if changes.is_empty() {
-            return;
-        }
-        for c in changes {
-            match c {
-                ui::settings::Change::SelectPalette(i) => {
-                    self.prefs.palette = i;
-                    self.rename = None;
-                }
-                ui::settings::Change::NewPalette => {
-                    let t = crate::i18n::tr();
-                    let n = (self.prefs.palettes.len() + 1).to_string();
-                    let name = t.fill(t.palette_numbered, &[&n]);
-                    self.prefs.new_palette(name.clone());
-                    // on propose tout de suite de la nommer
-                    self.rename = Some((name, false));
-                }
-                ui::settings::Change::RenamePalette(name) => self.prefs.rename_palette(&name),
-                ui::settings::Change::DeletePalette => {
-                    self.prefs.delete_palette();
-                    self.rename = None;
-                }
-                ui::settings::Change::Lang(lang) => {
-                    self.prefs.lang = lang;
-                    crate::i18n::set(lang);
-                }
-                ui::settings::Change::Theme(theme) => {
-                    self.prefs.theme = theme;
-                    ui::theme::apply(ctx, theme);
-                }
-                ui::settings::Change::Smooth(v) => {
-                    self.prefs.smooth = v;
-                    self.ed.smooth = v;
-                }
-                ui::settings::Change::Bg(bg) => {
-                    self.prefs.bg = bg;
-                    self.fit_ink();
-                }
-            }
-        }
-        self.prefs.save();
-    }
-
-    fn toolbar(&mut self, ui: &mut Ui) -> Vec<Action> {
-        let state = toolbar::State {
-            tool: self.ed.tool,
-            color: &self.ed.color,
-            palette: &self.prefs.active().colors,
-            custom: self
-                .prefs
-                .custom
-                .as_deref()
-                .filter(|c| !self.prefs.active().has(c)),
-            size: self.ed.size,
-            can_undo: self.ed.hist.can_undo(),
-            can_redo: self.ed.hist.can_redo(),
-            can_export: !self.ed.doc.objs.is_empty(),
-            grid: self.prefs.grid,
-            settings: self.settings,
-        };
-        toolbar::show(ui, &state)
-    }
-
     /// « *croquis.dessin — Elvryn », l'astérisque marquant des modifications non enregistrées.
-    fn title_text(&self) -> String {
+    pub fn title_text(&self) -> String {
         format!(
             "{}{} — Elvryn",
             if self.modified() { "*" } else { "" },
@@ -236,21 +221,55 @@ impl App {
         )
     }
 
-    fn modified(&self) -> bool {
+    pub fn modified(&self) -> bool {
         self.file.modified(self.ed.rev)
     }
 
+    /// La couche des traits ne se redessine que si le dessin, la vue ou le fond changent.
+    fn sync_sheet(&mut self, cx: &mut Context<Self>) {
+        let cam = self.ed.cam;
+        let key = SheetKey {
+            scene: self.ed.scene(),
+            cam: (cam.x.to_bits(), cam.y.to_bits(), cam.z.to_bits()),
+            bg: self.prefs.bg.clone(),
+            grid: self.prefs.grid,
+        };
+        if self.sheet_key.as_ref() == Some(&key) {
+            return;
+        }
+        let objs_changed = self.sheet_key.as_ref().is_none_or(|k| k.scene != key.scene);
+        self.sheet_key = Some(key);
+        let objs = objs_changed.then(|| self.ed.doc.objs.clone());
+        let (bg, grid) = (self.prefs.bg.clone(), self.prefs.grid);
+        self.sheet.update(cx, |sheet, cx| {
+            sheet.set(objs, cam, &bg, grid);
+            cx.notify();
+        });
+    }
+
+    pub fn bytes(&mut self) -> usize {
+        if self.weight.0 != self.ed.rev || self.weight.1 != self.prefs.bg {
+            let n = format::write(&self.ed.doc.objs, &self.ed.cam, &self.prefs.bg).len();
+            self.weight = (self.ed.rev, self.prefs.bg.clone(), n);
+        }
+        self.weight.2
+    }
+
+    // ------------------------------------------------------------------ fichiers
+
     /// Lance une action qui remplace le dessin, après avoir demandé s'il faut l'enregistrer.
-    fn request(&mut self, ctx: &egui::Context, action: Pending) {
+    pub fn request(&mut self, action: Pending, window: &mut Window, cx: &mut Context<Self>) {
         self.ed.finish();
+        self.popup = None;
         if self.modified() {
             self.pending = Some(action);
         } else {
-            self.perform(ctx, action);
+            self.perform(action, window, cx);
         }
+        cx.notify();
     }
 
-    fn perform(&mut self, ctx: &egui::Context, action: Pending) {
+    pub fn perform(&mut self, action: Pending, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             Pending::New => {
                 self.ed.load(Sketch {
@@ -259,19 +278,39 @@ impl App {
                 });
                 self.file = File::blank(self.ed.rev);
             }
-            Pending::Open(path) => {
-                if let Some(path) = path.or_else(files::pick_open) {
-                    self.open_path(path);
-                }
+            Pending::Open => {
+                let dialog = files::open_dialog().set_parent(&*window);
+                cx.spawn_in(window, async move |this, cx| {
+                    let Some(file) = dialog.pick_file().await else {
+                        return;
+                    };
+                    let path = file.path().to_path_buf();
+                    this.update(cx, |this, cx| {
+                        this.open_path(path);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
             }
             Pending::Quit => {
                 self.quitting = true;
-                ctx.send_viewport_cmd(ViewportCommand::Close);
+                window.remove_window();
             }
         }
+        cx.notify();
     }
 
-    fn open_path(&mut self, path: PathBuf) {
+    /// La fenêtre va se fermer : on demande d'abord s'il faut enregistrer.
+    fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.quitting || !self.modified() {
+            return true;
+        }
+        self.request(Pending::Quit, window, cx);
+        false
+    }
+
+    pub fn open_path(&mut self, path: PathBuf) {
         match files::read(&path) {
             Ok(sketch) => {
                 self.ed.load(sketch);
@@ -281,24 +320,45 @@ impl App {
         }
     }
 
-    /// Ctrl + S : enregistre là où le croquis a été ouvert, sinon demande où.
-    fn save(&mut self) -> bool {
+    /// Ctrl + S : enregistre là où le croquis a été ouvert, sinon demande où ; `then` suit
+    /// un enregistrement réussi.
+    pub fn save(&mut self, then: Option<Pending>, window: &mut Window, cx: &mut Context<Self>) {
         match self.file.path.clone() {
-            Some(path) => self.write_to(path),
-            None => self.save_as(),
+            Some(path) => {
+                if self.write_to(path)
+                    && let Some(action) = then
+                {
+                    self.perform(action, window, cx);
+                }
+                cx.notify();
+            }
+            None => self.save_as(then, window, cx),
         }
     }
 
-    fn save_as(&mut self) -> bool {
+    pub fn save_as(&mut self, then: Option<Pending>, window: &mut Window, cx: &mut Context<Self>) {
         self.ed.finish();
         let name = match &self.file.path {
             Some(p) => files::display(p),
-            None => format!("{}.{}", crate::i18n::tr().sketch_file, files::EXT),
+            None => format!("{}.{}", tr().sketch_file, files::EXT),
         };
-        match files::pick_save(self.file.path.as_deref(), &name) {
-            Some(path) => self.write_to(path),
-            None => false,
-        }
+        let dialog = files::save_dialog(self.file.path.as_deref(), &name).set_parent(&*window);
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(file) = dialog.save_file().await else {
+                return;
+            };
+            let path = files::with_ext(file.path().to_path_buf(), files::EXT);
+            this.update_in(cx, |this, window, cx| {
+                if this.write_to(path)
+                    && let Some(action) = then
+                {
+                    this.perform(action, window, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn write_to(&mut self, path: PathBuf) -> bool {
@@ -309,7 +369,7 @@ impl App {
                 true
             }
             Err(e) => {
-                let t = crate::i18n::tr();
+                let t = tr();
                 self.error = Some(t.fill(t.cannot_save, &[&files::display(&path), &e.to_string()]));
                 false
             }
@@ -317,263 +377,339 @@ impl App {
     }
 
     /// Exporte le dessin en PNG ; un dessin vide n'a rien à exporter.
-    fn export_png(&mut self) {
+    pub fn export_png(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ed.finish();
         let Some(pixmap) = export::render(&self.ed.doc.objs, &self.prefs.bg) else {
             return;
         };
-        let Some(path) = files::pick_png() else {
+        let dialog = files::png_dialog().set_parent(&*window);
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(file) = dialog.save_file().await else {
+                return;
+            };
+            let path = files::with_ext(file.path().to_path_buf(), "png");
+            let written = pixmap
+                .encode_png()
+                .map_err(|e| e.to_string())
+                .and_then(|png| files::write(&path, png).map_err(|e| e.to_string()));
+            if let Err(e) = written {
+                this.update(cx, |this, cx| {
+                    let t = tr();
+                    this.error = Some(t.fill(t.cannot_export, &[&files::display(&path), &e]));
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    // ------------------------------------------------------------------ clavier
+
+    fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &ev.keystroke;
+        let key = k.key.to_lowercase();
+        let m = k.modifiers;
+        if let Some(action) = self.pending {
+            match key.as_str() {
+                "enter" => {
+                    self.pending = None;
+                    self.save(Some(action), window, cx);
+                }
+                "escape" => self.pending = None,
+                _ => return,
+            }
+            cx.notify();
+            return;
+        }
+        if self.error.is_some() {
+            if matches!(key.as_str(), "enter" | "escape") {
+                self.error = None;
+                cx.notify();
+            }
+            return;
+        }
+        // un champ de saisie a le clavier : les raccourcis attendent
+        if !self.focus.is_focused(window) {
+            return;
+        }
+        if key == "space" {
+            if !self.space {
+                self.space = true;
+                cx.notify();
+            }
+            return;
+        }
+        if m.control {
+            match key.as_str() {
+                "z" if m.shift => self.ed.redo(),
+                "z" => self.ed.undo(),
+                "y" => self.ed.redo(),
+                "a" => self.ed.select_all(),
+                "s" if m.shift => self.save_as(None, window, cx),
+                "s" => self.save(None, window, cx),
+                "e" if m.shift => self.export_png(window, cx),
+                "o" => self.request(Pending::Open, window, cx),
+                "n" => self.request(Pending::New, window, cx),
+                _ => return,
+            }
+            cx.notify();
+            return;
+        }
+        if m.alt || ev.is_held {
+            return;
+        }
+        if let Some(tool) = Tool::ALL
+            .into_iter()
+            .find(|t| key == t.key().to_ascii_lowercase().to_string())
+        {
+            self.ed.set_tool(tool);
+            cx.notify();
+            return;
+        }
+        match key.as_str() {
+            "g" => self.toggle_grid(),
+            "f" => window.toggle_fullscreen(),
+            "escape" if self.popup.is_some() => self.popup = None,
+            "escape" if self.settings => self.close_settings(window, cx),
+            "escape" => self.ed.doc.sel.clear(),
+            "delete" | "backspace" => {
+                self.ed.delete_selection();
+            }
+            // « 0 » se tape sans Maj sur un clavier azerty : on prend aussi la touche « à »
+            "0" | "à" => self.ed.recenter(),
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    fn key_up(&mut self, ev: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if ev.keystroke.key == "space" && self.space {
+            self.space = false;
+            cx.notify();
+        }
+    }
+
+    // ------------------------------------------------------------------ couleurs
+
+    /// Une couleur choisie dans la palette.
+    pub fn set_color(&mut self, hex: &str) {
+        self.ed.set_color(hex);
+    }
+
+    /// Une couleur libre : elle s'applique et devient la pastille « dernière couleur ».
+    pub fn pick(&mut self, target: Target, hex: String) {
+        match target {
+            Target::Ink => {
+                self.ed.set_color(&hex);
+                self.prefs.remember(&hex);
+            }
+            Target::Background => {
+                self.prefs.bg = hex;
+                self.fit_ink();
+            }
+        }
+    }
+
+    pub fn add_color(&mut self) {
+        let c = self.ed.color.clone();
+        if self.prefs.add_color(&c) {
+            // elle est dans la palette : inutile de la garder à part
+            if self
+                .prefs
+                .custom
+                .as_deref()
+                .is_some_and(|x| x.eq_ignore_ascii_case(&c))
+            {
+                self.prefs.custom = None;
+            }
+            self.prefs.save();
+        }
+    }
+
+    /// La couleur que le sélecteur règle.
+    pub fn target_color(&self, target: Target) -> String {
+        match target {
+            Target::Ink => self.ed.color.clone(),
+            Target::Background => self.prefs.bg.clone(),
+        }
+    }
+
+    /// Ouvre ou referme le sélecteur ; il part de la couleur actuelle.
+    pub fn toggle_picker(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        if self.popup == Some(Popup::Picker(target)) {
+            self.popup = None;
+            return;
+        }
+        self.popup = Some(Popup::Picker(target));
+        self.sync_picker(target, window, cx);
+    }
+
+    /// Le sélecteur repart de la couleur réglée si elle a changé ailleurs.
+    pub fn sync_picker(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.target_color(target);
+        if self.picker.shown.eq_ignore_ascii_case(&current) {
+            return;
+        }
+        if let Some(hsv) = palette::hex_to_hsv(&current) {
+            // une couleur grise garde la teinte d'avant
+            let keep_hue = hsv[1] == 0.0 || hsv[2] == 0.0;
+            self.picker.hsv = if keep_hue {
+                [self.picker.hsv[0], hsv[1], hsv[2]]
+            } else {
+                hsv
+            };
+        }
+        self.picker.shown = current.clone();
+        self.picker
+            .input
+            .update(cx, |input, cx| input.set_value(current, window, cx));
+    }
+
+    /// Le carré ou la bande du sélecteur a bougé.
+    pub fn picked_hsv(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        let hex = palette::hsv_to_hex(self.picker.hsv);
+        self.picker.shown = hex.clone();
+        self.picker
+            .input
+            .update(cx, |input, cx| input.set_value(hex.clone(), window, cx));
+        self.pick(target, hex);
+    }
+
+    fn hex_typed(
+        &mut self,
+        input: &Entity<InputState>,
+        ev: &InputEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Popup::Picker(target)) = self.popup.clone() else {
             return;
         };
-        let written = pixmap
-            .encode_png()
-            .map_err(|e| e.to_string())
-            .and_then(|png| files::write(&path, png).map_err(|e| e.to_string()));
-        if let Err(e) = written {
-            let t = crate::i18n::tr();
-            self.error = Some(t.fill(t.cannot_export, &[&files::display(&path), &e]));
+        match ev {
+            InputEvent::Change => {
+                let text = input.read(cx).value().trim().to_lowercase();
+                let text = if text.starts_with('#') {
+                    text
+                } else {
+                    format!("#{text}")
+                };
+                if text.len() == 7
+                    && let Some(hsv) = palette::hex_to_hsv(&text)
+                {
+                    self.picker.hsv = hsv;
+                    self.picker.shown = text.clone();
+                    self.pick(target, text);
+                    self.prefs.save();
+                    cx.notify();
+                }
+            }
+            InputEvent::PressEnter { .. } => {
+                self.popup = None;
+                cx.notify();
+            }
+            _ => {}
         }
     }
 
-    fn bytes(&mut self) -> usize {
-        if self.weight.0 != self.ed.rev || self.weight.1 != self.prefs.bg {
-            let n = format::write(&self.ed.doc.objs, &self.ed.cam, &self.prefs.bg).len();
-            self.weight = (self.ed.rev, self.prefs.bg.clone(), n);
-        }
-        self.weight.2
-    }
+    // ------------------------------------------------------------------ réglages
 
-    fn keys(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() || self.pending.is_some() || self.error.is_some() {
-            return;
-        }
-        let events = ctx.input(|i| i.events.clone());
-        for ev in events {
-            let Event::Key {
-                key,
-                physical_key,
-                pressed: true,
-                repeat,
-                modifiers,
-            } = ev
-            else {
-                continue;
-            };
-            if modifiers.command {
-                match key {
-                    Key::Z if modifiers.shift => self.ed.redo(),
-                    Key::Z => self.ed.undo(),
-                    Key::Y => self.ed.redo(),
-                    Key::A => self.ed.select_all(),
-                    Key::S if modifiers.shift => {
-                        self.save_as();
-                    }
-                    Key::S => {
-                        self.save();
-                    }
-                    Key::E if modifiers.shift => self.export_png(),
-                    Key::O => self.request(ctx, Pending::Open(None)),
-                    Key::N => self.request(ctx, Pending::New),
-                    _ => {}
-                }
-                continue;
-            }
-            if modifiers.alt || repeat {
-                continue;
-            }
-            if let Some(tool) = Tool::ALL
-                .into_iter()
-                .find(|t| Key::from_name(&t.key().to_string()) == Some(key))
-            {
-                self.ed.set_tool(tool);
-                continue;
-            }
-            match key {
-                Key::G => self.toggle_grid(),
-                Key::F => Self::toggle_fullscreen(ctx),
-                Key::Escape if self.settings => self.settings = false,
-                Key::Escape => self.ed.doc.sel.clear(),
-                Key::Delete | Key::Backspace => {
-                    self.ed.delete_selection();
-                }
-                // « 0 » se tape sans Maj sur un clavier azerty : on regarde aussi la touche physique
-                _ if key == Key::Num0 || physical_key == Some(Key::Num0) => self.ed.recenter(),
-                _ => {}
-            }
-        }
-    }
-
-    /// Fenêtres de dialogue, fermeture de la fenêtre et titre.
-    fn window(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.modified() {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.request(ctx, Pending::Quit);
-        }
-        if let Some(action) = self.pending.clone() {
-            match dialog::unsaved(ctx, &self.file.name()) {
-                Some(dialog::Choice::Save) => {
-                    self.pending = None;
-                    if self.save() {
-                        self.perform(ctx, action);
-                    }
-                }
-                Some(dialog::Choice::Discard) => {
-                    self.pending = None;
-                    self.perform(ctx, action);
-                }
-                Some(dialog::Choice::Cancel) => self.pending = None,
-                None => {}
-            }
-        }
-        if let Some(text) = &self.error
-            && dialog::error(ctx, text)
+    pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings = false;
+        self.end_rename(false, window, cx);
+        if self.popup == Some(Popup::Palettes)
+            || self.popup == Some(Popup::Picker(Target::Background))
         {
-            self.error = None;
+            self.popup = None;
         }
+    }
+
+    pub fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = crate::ui::settings::palette_name(self.prefs.active());
+        let input = cx.new(|cx| {
+            let mut s = InputState::new(window, cx);
+            s.set_value(name, window, cx);
+            s
+        });
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            |this, input, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { .. } => {
+                    let name = input.read(cx).value().trim().to_string();
+                    if !name.is_empty() {
+                        this.prefs.rename_palette(&name);
+                        this.prefs.save();
+                    }
+                    this.end_rename(true, window, cx);
+                }
+                InputEvent::Blur => this.end_rename(false, window, cx),
+                _ => {}
+            },
+        );
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+        self.rename = Some((input, sub));
+        cx.notify();
+    }
+
+    /// Fin de la saisie du nom ; le clavier revient au canevas.
+    pub fn end_rename(&mut self, _done: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.rename.take().is_some() {
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+}
+
+fn is_dark(a: WindowAppearance) -> bool {
+    matches!(a, WindowAppearance::Dark | WindowAppearance::VibrantDark)
+}
+
+impl Render for Elvryn {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = self.title_text();
         if title != self.title {
-            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            window.set_window_title(&title);
             self.title = title;
         }
-    }
-
-    fn canvas(&mut self, ui: &mut Ui) {
-        let rect = ui.max_rect();
-        self.canvas_rect = rect;
-        ui.allocate_rect(rect, Sense::click_and_drag());
-        let ctx = ui.ctx().clone();
-        let layer = ui.layer_id();
-        let ppp = ctx.pixels_per_point();
-        self.ed.view = (rect.width() as f64, rect.height() as f64);
-
-        let (events, shift) = ctx.input(|i| (i.events.clone(), i.modifiers.shift));
-        let space = !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_down(Key::Space));
-        let over = |p: Pos2| {
-            rect.contains(p)
-                && ctx.layer_id_at(p).is_none_or(|l| l == layer)
-                && ui::titlebar::resize_direction(&ctx, p).is_none()
-        };
-        let local = |p: Pos2| ((p.x - rect.min.x) as f64, (p.y - rect.min.y) as f64);
-
-        for ev in &events {
-            match *ev {
-                Event::PointerMoved(p) => {
-                    self.hover = over(p).then_some(p);
-                    let (x, y) = local(p);
-                    self.ed.drag(x, y, shift);
-                }
-                Event::PointerButton {
-                    pos,
-                    button,
-                    pressed,
-                    modifiers,
-                } => {
-                    let Some(btn) = btn(button) else { continue };
-                    if !pressed {
-                        self.ed.up(btn);
-                    } else if over(pos) {
-                        // un clic qui referme les réglages ou un sélecteur ne dessine pas
-                        if self.settings || self.popup_open {
-                            self.settings = false;
-                            continue;
-                        }
-                        let (x, y) = local(pos);
-                        self.ed.down(x, y, btn, modifiers.shift, space);
-                    }
-                }
-                Event::PointerGone => self.hover = None,
-                Event::WindowFocused(false) => self.ed.finish(),
-                Event::MouseWheel {
-                    unit,
-                    delta,
-                    modifiers,
-                    ..
-                } => {
-                    let Some(h) = self.hover else { continue };
-                    let dy = -delta.y as f64
-                        * match unit {
-                            MouseWheelUnit::Point => 1.0,
-                            MouseWheelUnit::Line => WHEEL_LINE,
-                            MouseWheelUnit::Page => rect.height() as f64,
-                        };
-                    let (x, y) = local(h);
-                    self.ed.wheel(x, y, dy, modifiers.shift);
-                }
-                _ => {}
-            }
+        self.sync_sheet(cx);
+        if let Some(Popup::Picker(target)) = self.popup {
+            self.sync_picker(target, window, cx);
         }
-
-        if self.hover.is_some() {
-            ctx.set_cursor_icon(if self.ed.panning() {
-                CursorIcon::Grabbing
-            } else if self.ed.moving() {
-                CursorIcon::Move
-            } else if space || self.ed.tool == Tool::Hand {
-                CursorIcon::Grab
-            } else {
-                match self.ed.tool {
-                    Tool::Brush | Tool::Eraser => CursorIcon::None,
-                    Tool::Select => CursorIcon::Default,
-                    _ => CursorIcon::Crosshair,
-                }
-            });
-        }
-
-        let hover = self.hover.filter(|_| !space);
-        view::paint(
-            &ui.painter_at(rect),
-            rect,
-            &self.ed,
-            &self.prefs,
-            hover,
-            ppp,
-            &mut self.cache,
-        );
-    }
-}
-
-fn btn(b: PointerButton) -> Option<Btn> {
-    match b {
-        PointerButton::Primary => Some(Btn::Left),
-        PointerButton::Middle => Some(Btn::Middle),
-        PointerButton::Secondary => Some(Btn::Right),
-        _ => None,
-    }
-}
-
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        self.popup_open = egui::Popup::is_any_open(&ctx);
-        self.keys(&ctx);
-        let (bytes, name) = (self.bytes(), self.file.name());
-        if ui::titlebar::visible(&ctx) {
-            let title = self.title_text();
-            egui::Panel::top("titre")
-                .exact_size(ui::titlebar::HEIGHT)
-                .show_separator_line(false)
-                .frame(egui::Frame::new().fill(ui::theme::title_fill(ui.visuals().dark_mode)))
-                .show(ui, |ui| ui::titlebar::show(ui, &title));
-        }
-        let bar = egui::Frame::new()
-            .fill(ui.visuals().panel_fill)
-            .inner_margin(egui::Margin::symmetric(8, 4));
-        let actions = egui::Panel::top("outils")
-            .frame(bar)
-            .show(ui, |ui| self.toolbar(ui))
-            .inner;
-        for a in actions {
-            self.apply(&ctx, a);
-        }
-        egui::Panel::bottom("etat")
-            .exact_size(26.0)
-            .show(ui, |ui| status::show(ui, &self.ed, bytes, &name));
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| self.canvas(ui));
-        self.settings_panel(&ctx);
-        self.window(&ctx);
-        // en dernier : le curseur des bords l'emporte sur celui des outils
-        ui::titlebar::resize_edges(&ctx);
+        let c = self.colors();
+        let full = window.is_fullscreen();
+        div()
+            .id("elvryn")
+            .key_context("Elvryn")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key_down))
+            .on_key_up(cx.listener(Self::key_up))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(c.panel)
+            .text_color(c.text)
+            .font_family(FONT)
+            .text_size(px(13.0))
+            .when(!full, |d| d.child(self.titlebar(window, cx)))
+            .child(self.toolbar(window, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .relative()
+                    .overflow_hidden()
+                    .child(
+                        self.sheet
+                            .clone()
+                            .cached(gpui_kit::StyleRefinement::default().size_full()),
+                    )
+                    .child(self.overlay(cx))
+                    .when(self.settings, |d| d.child(self.settings_panel(window, cx))),
+            )
+            .child(self.status_bar(cx))
+            .children(self.dialog(cx))
     }
 }

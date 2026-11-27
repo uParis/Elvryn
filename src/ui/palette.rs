@@ -1,8 +1,8 @@
 //! Couleurs et fonds proposés, ceux de la version web.
 
-use eframe::egui::Color32;
+use gpui_kit::{Hsla, Rgba};
 
-use crate::doc::parse_hex;
+use crate::doc::{Rgb, parse_hex};
 
 /// Les dix couleurs de la version web ; leurs noms sont dans `i18n`.
 pub const COLORS: [&str; 10] = [
@@ -28,18 +28,20 @@ pub fn name(hex: &str) -> String {
 pub const LIGHT_INK: &str = "#f4f4f5";
 pub const DARK_INK: &str = "#111214";
 
-pub fn rgb(hex: &str) -> Color32 {
-    parse_hex(hex).map_or(Color32::WHITE, color32)
+/// Une couleur du moteur pour GPUI.
+pub fn color(c: Rgb) -> Hsla {
+    Rgba {
+        r: c.r as f32 / 255.0,
+        g: c.g as f32 / 255.0,
+        b: c.b as f32 / 255.0,
+        a: 1.0,
+    }
+    .into()
 }
 
-/// Une couleur du moteur pour egui.
-pub fn color32(c: crate::doc::Rgb) -> Color32 {
-    Color32::from_rgb(c.r, c.g, c.b)
-}
-
-/// `#rrggbb` en minuscules, comme le sélecteur de couleur du navigateur.
-pub fn hex(c: Color32) -> String {
-    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+/// `#rrggbb` pour GPUI ; blanc si le code est illisible.
+pub fn rgb(hex: &str) -> Hsla {
+    color(parse_hex(hex).unwrap_or(Rgb::WHITE))
 }
 
 /// Une encre trop proche du fond ne se voit pas : elle passe au noir ou au blanc.
@@ -50,6 +52,48 @@ pub fn ink_for(color: &str, bg: &str) -> Option<&'static str> {
         return None;
     }
     Some(if lum(bg) > 0.5 { DARK_INK } else { LIGHT_INK })
+}
+
+/// Teinte, saturation, valeur (0 à 1) vers `#rrggbb`, comme le sélecteur du navigateur.
+pub fn hsv_to_hex([h, s, v]: [f32; 3]) -> String {
+    let (r, g, b) = hsv_to_rgb([h, s, v]);
+    let q = |x: f32| (x * 255.0).round().clamp(0.0, 255.0) as u8;
+    format!("#{:02x}{:02x}{:02x}", q(r), q(g), q(b))
+}
+
+pub fn hsv_to_rgb([h, s, v]: [f32; 3]) -> (f32, f32, f32) {
+    let h = (h.rem_euclid(1.0)) * 6.0;
+    let i = h.floor();
+    let f = h - i;
+    let (p, q, t) = (v * (1.0 - s), v * (1.0 - s * f), v * (1.0 - s * (1.0 - f)));
+    match i as i32 % 6 {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    }
+}
+
+/// `#rrggbb` vers teinte, saturation, valeur.
+pub fn hex_to_hsv(hex: &str) -> Option<[f32; 3]> {
+    let c = parse_hex(hex)?;
+    let (r, g, b) = (c.r as f32 / 255.0, c.g as f32 / 255.0, c.b as f32 / 255.0);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    let h = if d == 0.0 {
+        0.0
+    } else if max == r {
+        ((g - b) / d).rem_euclid(6.0) / 6.0
+    } else if max == g {
+        ((b - r) / d + 2.0) / 6.0
+    } else {
+        ((r - g) / d + 4.0) / 6.0
+    };
+    let s = if max == 0.0 { 0.0 } else { d / max };
+    Some([h, s, max])
 }
 
 #[cfg(test)]
@@ -66,9 +110,10 @@ mod tests {
     }
 
     #[test]
-    fn colors_round_trip_through_hex() {
+    fn colors_round_trip_through_hsv() {
         for h in COLORS.iter().chain(BACKGROUNDS.iter()) {
-            assert_eq!(hex(rgb(h)), *h);
+            let hsv = hex_to_hsv(h).unwrap();
+            assert_eq!(hsv_to_hex(hsv), *h);
         }
     }
 }

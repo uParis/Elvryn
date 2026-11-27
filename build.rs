@@ -7,14 +7,14 @@ use std::path::PathBuf;
 
 // le script ne se sert que du dessin, pas des pixels pour la fenêtre
 #[allow(dead_code)]
-#[path = "src/ui/app_icon.rs"]
+#[path = "build/app_icon.rs"]
 mod app_icon;
 
 /// Les tailles qu'utilise Windows, de la barre des tâches à l'Explorateur.
 const SIZES: [u32; 9] = [16, 20, 24, 32, 40, 48, 64, 128, 256];
 
 fn main() {
-    println!("cargo:rerun-if-changed=src/ui/app_icon.rs");
+    println!("cargo:rerun-if-changed=build/app_icon.rs");
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
