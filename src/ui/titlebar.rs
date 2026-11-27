@@ -105,7 +105,7 @@ pub fn show(ui: &mut Ui, title: &str) {
         v.weak_text_color(),
     );
 
-    // les pastilles ; leurs symboles paraissent quand la souris approche du groupe
+    // les pastilles : en couleur dès que la souris approche du groupe, même fenêtre inactive
     let y = rect.center().y;
     let first = rect.left() + LEFT + DOT / 2.0;
     let group = Rect::from_min_max(
@@ -139,7 +139,8 @@ pub fn show(ui: &mut Ui, title: &str) {
         let p = ui.painter();
         p.circle_filled(c, DOT / 2.0, fill);
         p.circle_stroke(c, DOT / 2.0 - 0.25, Stroke::new(0.5, rim));
-        if near {
+        // le symbole ne paraît que sur la pastille survolée
+        if resp.hovered() || resp.is_pointer_button_down_on() {
             draw_glyph(ui, light, c, glyph, max);
         }
         if resp.clicked() {
