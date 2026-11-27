@@ -1,0 +1,265 @@
+//! L'éditeur : le dessin, son historique, la caméra, l'outil et le geste en cours.
+//!
+//! Les positions reçues sont en points d'écran, relatives au coin du canevas.
+
+use crate::doc::{DEFAULT_INK, Doc, Kind, ObjRef};
+use crate::history::{History, Op};
+use crate::num::to_fixed;
+use crate::tools::Tool;
+use crate::view::camera::Camera;
+
+/// Le pinceau n'ajoute un point qu'après ce déplacement à l'écran.
+const BRUSH_STEP_PX: f64 = 1.6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Btn {
+    Left,
+    Middle,
+    Right,
+}
+
+pub enum Gesture {
+    /// Déplacement de la vue depuis le point d'écran (sx, sy).
+    Pan { sx: f64, sy: f64, from: Camera },
+    /// Trait en cours de tracé, pas encore dans le dessin.
+    Draw(ObjRef),
+}
+
+pub struct Editor {
+    pub doc: Doc,
+    pub hist: History,
+    pub cam: Camera,
+    pub tool: Tool,
+    pub color: String,
+    pub size: f64,
+    pub smooth: bool,
+    gesture: Option<(Btn, Gesture)>,
+    /// Taille du canevas à l'écran.
+    pub view: (f64, f64),
+    /// Augmente à chaque changement du dessin.
+    pub rev: u64,
+}
+
+impl Editor {
+    pub fn new() -> Self {
+        Self {
+            doc: Doc::new(),
+            hist: History::default(),
+            cam: Camera::default(),
+            tool: Tool::Brush,
+            color: DEFAULT_INK.into(),
+            size: 4.0,
+            smooth: true,
+            gesture: None,
+            view: (800.0, 600.0),
+            rev: 0,
+        }
+    }
+
+    /// Le trait en cours de tracé.
+    pub fn drawing(&self) -> Option<&ObjRef> {
+        match &self.gesture {
+            Some((_, Gesture::Draw(o))) => Some(o),
+            _ => None,
+        }
+    }
+
+    pub fn panning(&self) -> bool {
+        matches!(self.gesture, Some((_, Gesture::Pan { .. })))
+    }
+
+    pub fn busy(&self) -> bool {
+        self.gesture.is_some()
+    }
+
+    pub fn down(&mut self, sx: f64, sy: f64, btn: Btn, _shift: bool, space: bool) {
+        if self.gesture.is_some() {
+            return;
+        }
+        if matches!(btn, Btn::Middle | Btn::Right) || space || self.tool == Tool::Hand {
+            self.gesture = Some((
+                btn,
+                Gesture::Pan {
+                    sx,
+                    sy,
+                    from: self.cam,
+                },
+            ));
+            return;
+        }
+        if btn != Btn::Left {
+            return;
+        }
+        let (wx, wy) = self.cam.s2w(sx, sy);
+        if self.tool == Tool::Brush {
+            let o = self.doc.mk(
+                Kind::Brush,
+                &self.color,
+                self.size,
+                self.smooth,
+                vec![wx, wy],
+            );
+            self.gesture = Some((btn, Gesture::Draw(o)));
+        }
+    }
+
+    pub fn drag(&mut self, sx: f64, sy: f64, _shift: bool) {
+        let Some((_, g)) = &mut self.gesture else {
+            return;
+        };
+        match g {
+            Gesture::Pan {
+                sx: ax,
+                sy: ay,
+                from,
+            } => {
+                self.cam.x = from.x - (sx - *ax) / self.cam.z;
+                self.cam.y = from.y - (sy - *ay) / self.cam.z;
+            }
+            Gesture::Draw(o) => {
+                let (wx, wy) = self.cam.s2w(sx, sy);
+                let mut o = o.borrow_mut();
+                if o.kind == Kind::Brush {
+                    let n = o.p.len();
+                    if (wx - o.p[n - 2]).hypot(wy - o.p[n - 1]) * self.cam.z > BRUSH_STEP_PX {
+                        o.p.push(to_fixed(wx, 1));
+                        o.p.push(to_fixed(wy, 1));
+                        o.touch();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Bouton relâché : seul celui qui a commencé le geste le termine.
+    pub fn up(&mut self, btn: Btn) {
+        if matches!(&self.gesture, Some((b, _)) if *b == btn) {
+            self.finish();
+        }
+    }
+
+    /// Termine le geste en cours.
+    pub fn finish(&mut self) {
+        let Some((_, g)) = self.gesture.take() else {
+            return;
+        };
+        match g {
+            Gesture::Pan { .. } => {}
+            Gesture::Draw(o) => {
+                {
+                    let mut b = o.borrow_mut();
+                    for v in &mut b.p {
+                        *v = to_fixed(*v, 1);
+                    }
+                    b.touch();
+                }
+                self.run(Op::Add(vec![o]));
+            }
+        }
+    }
+
+    /// Molette : zoom autour du curseur, ou défilement horizontal avec Maj.
+    pub fn wheel(&mut self, sx: f64, sy: f64, delta: f64, shift: bool) {
+        if shift {
+            self.cam.x += delta / self.cam.z;
+        } else {
+            self.cam.zoom_at(sx, sy, delta);
+        }
+    }
+
+    pub fn run(&mut self, op: Op) {
+        self.hist.run(&mut self.doc, op);
+        self.rev += 1;
+    }
+
+    pub fn undo(&mut self) {
+        if self.hist.undo(&mut self.doc) {
+            self.rev += 1;
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if self.hist.redo(&mut self.doc) {
+            self.rev += 1;
+        }
+    }
+
+    /// Recentre la vue sur le dessin.
+    pub fn recenter(&mut self) {
+        self.cam = Camera::framing(self.doc.bounds(), self.view.0, self.view.1);
+    }
+
+    pub fn set_tool(&mut self, tool: Tool) {
+        self.tool = tool;
+        if tool != Tool::Select {
+            self.doc.sel.clear();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn brush_adds_a_point_only_past_the_step() {
+        let mut ed = Editor::new();
+        ed.down(0.0, 0.0, Btn::Left, false, false);
+        ed.drag(1.0, 0.0, false); // 1 px : trop près
+        ed.drag(2.0, 0.0, false);
+        ed.drag(3.0, 0.0, false); // 1 px du dernier point : ignoré
+        ed.drag(4.04, 0.0, false);
+        ed.up(Btn::Left);
+        assert_eq!(ed.doc.objs.len(), 1);
+        assert_eq!(
+            ed.doc.objs[0].borrow().p,
+            vec![0.0, 0.0, 2.0, 0.0, 4.0, 0.0]
+        );
+        assert!(ed.hist.can_undo());
+    }
+
+    #[test]
+    fn brush_step_is_measured_on_screen() {
+        let mut ed = Editor::new();
+        ed.cam.z = 4.0;
+        ed.down(0.0, 0.0, Btn::Left, false, false);
+        ed.drag(2.0, 0.0, false); // 0,5 unité du monde, mais 2 px à l'écran
+        ed.up(Btn::Left);
+        assert_eq!(ed.doc.objs[0].borrow().p, vec![0.0, 0.0, 0.5, 0.0]);
+    }
+
+    #[test]
+    fn brush_points_are_rounded_to_a_tenth() {
+        let mut ed = Editor::new();
+        ed.cam = Camera {
+            x: 0.123,
+            y: -0.456,
+            z: 1.0,
+        };
+        ed.down(10.0, 10.0, Btn::Left, false, false);
+        ed.drag(13.333, 17.777, false);
+        ed.up(Btn::Left);
+        assert_eq!(ed.doc.objs[0].borrow().p, vec![10.1, 9.5, 13.5, 17.3]);
+    }
+
+    #[test]
+    fn right_button_pans_the_view() {
+        let mut ed = Editor::new();
+        ed.cam.z = 2.0;
+        ed.down(100.0, 100.0, Btn::Right, false, false);
+        ed.drag(140.0, 80.0, false);
+        ed.up(Btn::Right);
+        assert_eq!((ed.cam.x, ed.cam.y), (-20.0, 10.0));
+        assert!(ed.doc.objs.is_empty());
+    }
+
+    #[test]
+    fn another_button_does_not_end_the_stroke() {
+        let mut ed = Editor::new();
+        ed.down(0.0, 0.0, Btn::Left, false, false);
+        ed.up(Btn::Right);
+        assert!(ed.busy());
+        ed.up(Btn::Left);
+        assert!(!ed.busy());
+    }
+}
