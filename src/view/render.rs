@@ -65,27 +65,21 @@ pub fn draw_obj(out: &mut Vec<Shape>, o: &Obj, xf: &Xf) {
         Kind::Rect if n >= 2 => {
             let (a, b) = (at(0), at(1));
             let (x0, y0, x1, y1) = (a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y));
-            let pts = [
-                pos2(x0, y0),
-                pos2(x1, y0),
-                pos2(x1, y1),
-                pos2(x0, y1),
-                pos2(x0, y0),
-            ];
-            stroke_polyline(out, &pts, width, color);
+            let pts = [pos2(x0, y0), pos2(x1, y0), pos2(x1, y1), pos2(x0, y1)];
+            stroke_closed(out, &pts, width, color);
         }
         Kind::Ellipse if n >= 2 => {
             let (a, b) = (at(0), at(1));
             let c = pos2((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
             let (rx, ry) = ((b.x - a.x).abs() / 2.0, (b.y - a.y).abs() / 2.0);
             let steps = ellipse_steps(rx.max(ry));
-            let pts: Vec<Pos2> = (0..=steps)
+            let pts: Vec<Pos2> = (0..steps)
                 .map(|i| {
                     let t = i as f32 / steps as f32 * TAU;
                     pos2(c.x + rx * t.cos(), c.y + ry * t.sin())
                 })
                 .collect();
-            stroke_polyline(out, &pts, width, color);
+            stroke_closed(out, &pts, width, color);
         }
         _ => {}
     }
@@ -115,10 +109,8 @@ fn flatten_quad(out: &mut Vec<Pos2>, a: Pos2, c: Pos2, b: Pos2) {
     }
 }
 
-/// Trace une ligne brisée avec bouts et jointures ronds.
-pub fn stroke_polyline(out: &mut Vec<Shape>, pts: &[Pos2], width: f32, color: Color32) {
-    let r = width / 2.0;
-    // vu de loin, les points serrés à moins d'un tiers de pixel n'apportent rien
+/// Garde les points espacés d'au moins un tiers de pixel : vu de loin, les autres n'apportent rien.
+fn thin(pts: &[Pos2]) -> Vec<Pos2> {
     let mut v: Vec<Pos2> = Vec::with_capacity(pts.len());
     for (i, &p) in pts.iter().enumerate() {
         let last = i + 1 == pts.len();
@@ -127,6 +119,22 @@ pub fn stroke_polyline(out: &mut Vec<Shape>, pts: &[Pos2], width: f32, color: Co
             _ => v.push(p),
         }
     }
+    v
+}
+
+/// Vrai si la jointure en `b` tourne assez pour qu'un onglet se voie.
+fn sharp(a: Pos2, b: Pos2, c: Pos2) -> bool {
+    (b - a).normalized().dot((c - b).normalized()) < COS_SPLIT
+}
+
+/// Trace une ligne brisée avec bouts et jointures ronds.
+pub fn stroke_polyline(out: &mut Vec<Shape>, pts: &[Pos2], width: f32, color: Color32) {
+    let v = thin(pts);
+    stroke_open(out, &v, width, color);
+}
+
+fn stroke_open(out: &mut Vec<Shape>, v: &[Pos2], width: f32, color: Color32) {
+    let r = width / 2.0;
     let Some(&first) = v.first() else { return };
     if v.len() == 1 {
         out.push(Shape::circle_filled(first, r, color));
@@ -135,9 +143,7 @@ pub fn stroke_polyline(out: &mut Vec<Shape>, pts: &[Pos2], width: f32, color: Co
     let stroke = Stroke::new(width, color);
     let mut start = 0;
     for i in 1..v.len() - 1 {
-        let d0 = (v[i] - v[i - 1]).normalized();
-        let d1 = (v[i + 1] - v[i]).normalized();
-        if d0.dot(d1) < COS_SPLIT {
+        if sharp(v[i - 1], v[i], v[i + 1]) {
             out.push(Shape::line(v[start..=i].to_vec(), stroke));
             out.push(Shape::circle_filled(v[i], r, color));
             start = i;
@@ -146,4 +152,28 @@ pub fn stroke_polyline(out: &mut Vec<Shape>, pts: &[Pos2], width: f32, color: Co
     out.push(Shape::line(v[start..].to_vec(), stroke));
     out.push(Shape::circle_filled(first, r, color));
     out.push(Shape::circle_filled(v[v.len() - 1], r, color));
+}
+
+/// Trace un contour fermé. Sans angle vif, c'est un seul chemin fermé, sans couture ;
+/// sinon on le parcourt depuis un angle vif, où le disque de jointure cache le raccord.
+pub fn stroke_closed(out: &mut Vec<Shape>, pts: &[Pos2], width: f32, color: Color32) {
+    let mut v = thin(pts);
+    while v.len() > 1 && (v[v.len() - 1] - v[0]).length_sq() < 0.1 {
+        v.pop();
+    }
+    let n = v.len();
+    if n < 3 {
+        let mut open = v.clone();
+        open.extend(v.first().copied());
+        stroke_open(out, &open, width, color);
+        return;
+    }
+    let corner = (0..n).find(|&i| sharp(v[(i + n - 1) % n], v[i], v[(i + 1) % n]));
+    match corner {
+        None => out.push(Shape::closed_line(v, Stroke::new(width, color))),
+        Some(k) => {
+            let open: Vec<Pos2> = (0..=n).map(|i| v[(k + i) % n]).collect();
+            stroke_open(out, &open, width, color);
+        }
+    }
 }
