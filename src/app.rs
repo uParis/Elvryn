@@ -12,7 +12,8 @@ use crate::export;
 use crate::files::{self, File};
 use crate::prefs::Prefs;
 use crate::tools::Tool;
-use crate::ui::{dialog, status};
+use crate::ui::toolbar::{self, Action};
+use crate::ui::{dialog, palette, status};
 use crate::view;
 use crate::view::camera::Camera;
 
@@ -37,6 +38,8 @@ pub struct PaintApp {
     quitting: bool,
     title: String,
     cache: view::cache::StrokeCache,
+    /// Le panneau des réglages est ouvert.
+    settings: bool,
     /// Poids du fichier, recalculé quand le dessin ou le fond change.
     weight: (u64, String, usize),
 }
@@ -59,13 +62,67 @@ impl PaintApp {
             quitting: false,
             title: String::new(),
             cache: Default::default(),
+            settings: false,
             weight: (u64::MAX, String::new(), 0),
         };
+        app.fit_ink();
         // « Ouvrir avec » et le double-clic passent le fichier en argument
         if let Some(path) = std::env::args_os().nth(1) {
             app.open_path(PathBuf::from(path));
         }
         app
+    }
+
+    /// Un trait blanc sur du papier ne se voit pas : la couleur suit le fond.
+    fn fit_ink(&mut self) {
+        if let Some(ink) = palette::ink_for(&self.ed.color, &self.prefs.bg) {
+            // sans toucher à la sélection
+            self.ed.color = ink.into();
+        }
+    }
+
+    fn toggle_fullscreen(ctx: &egui::Context) {
+        let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!full));
+    }
+
+    fn toggle_grid(&mut self) {
+        self.prefs.grid = !self.prefs.grid;
+        self.prefs.save();
+    }
+
+    fn apply(&mut self, ctx: &egui::Context, action: Action) {
+        match action {
+            Action::New => self.request(ctx, Pending::New),
+            Action::Open => self.request(ctx, Pending::Open(None)),
+            Action::Save => {
+                self.save();
+            }
+            Action::Png => self.export_png(),
+            Action::Undo => self.ed.undo(),
+            Action::Redo => self.ed.redo(),
+            Action::Tool(t) => self.ed.set_tool(t),
+            Action::Color(c) => self.ed.set_color(&c),
+            Action::Size(s) => self.ed.set_size(s),
+            Action::Grid => self.toggle_grid(),
+            Action::Center => self.ed.recenter(),
+            Action::Full => Self::toggle_fullscreen(ctx),
+            Action::Settings => self.settings = !self.settings,
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut Ui) -> Vec<Action> {
+        let state = toolbar::State {
+            tool: self.ed.tool,
+            color: &self.ed.color,
+            size: self.ed.size,
+            can_undo: self.ed.hist.can_undo(),
+            can_redo: self.ed.hist.can_redo(),
+            can_export: !self.ed.doc.objs.is_empty(),
+            grid: self.prefs.grid,
+            settings: self.settings,
+        };
+        toolbar::show(ui, &state)
     }
 
     fn modified(&self) -> bool {
@@ -225,14 +282,8 @@ impl PaintApp {
                 continue;
             }
             match key {
-                Key::G => {
-                    self.prefs.grid = !self.prefs.grid;
-                    self.prefs.save();
-                }
-                Key::F => {
-                    let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
-                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!full));
-                }
+                Key::G => self.toggle_grid(),
+                Key::F => Self::toggle_fullscreen(ctx),
                 Key::Escape => self.ed.doc.sel.clear(),
                 Key::Delete | Key::Backspace => {
                     self.ed.delete_selection();
@@ -381,6 +432,16 @@ impl eframe::App for PaintApp {
         let ctx = ui.ctx().clone();
         self.keys(&ctx);
         let (bytes, name) = (self.bytes(), self.file.name());
+        let bar = egui::Frame::new()
+            .fill(ui.visuals().panel_fill)
+            .inner_margin(egui::Margin::symmetric(8, 4));
+        let actions = egui::Panel::top("outils")
+            .frame(bar)
+            .show(ui, |ui| self.toolbar(ui))
+            .inner;
+        for a in actions {
+            self.apply(&ctx, a);
+        }
         egui::Panel::bottom("etat")
             .exact_size(26.0)
             .show(ui, |ui| status::show(ui, &self.ed, bytes, &name));
