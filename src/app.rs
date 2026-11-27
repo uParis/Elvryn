@@ -42,6 +42,8 @@ pub struct App {
     settings: bool,
     /// Le nom de palette en cours de saisie.
     rename: Option<(String, bool)>,
+    /// Un sélecteur était ouvert au début de l'image : le clic qui le referme ne dessine pas.
+    popup_open: bool,
     /// Le canevas à l'écran, pour placer le panneau des réglages dans son coin.
     canvas_rect: egui::Rect,
     /// Poids du fichier, recalculé quand le dessin ou le fond change.
@@ -69,6 +71,7 @@ impl App {
             cache: Default::default(),
             settings: false,
             rename: None,
+            popup_open: false,
             canvas_rect: egui::Rect::NOTHING,
             weight: (u64::MAX, String::new(), 0),
         };
@@ -459,8 +462,11 @@ impl App {
                     if !pressed {
                         self.ed.up(btn);
                     } else if over(pos) {
-                        // un clic sur le canevas referme les réglages, comme dans la version web
-                        self.settings = false;
+                        // un clic qui referme les réglages ou un sélecteur ne dessine pas
+                        if self.settings || self.popup_open {
+                            self.settings = false;
+                            continue;
+                        }
                         let (x, y) = local(pos);
                         self.ed.down(x, y, btn, modifiers.shift, space);
                     }
@@ -528,6 +534,7 @@ fn btn(b: PointerButton) -> Option<Btn> {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.popup_open = egui::Popup::is_any_open(&ctx);
         self.keys(&ctx);
         let (bytes, name) = (self.bytes(), self.file.name());
         let bar = egui::Frame::new()
