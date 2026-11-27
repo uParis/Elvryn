@@ -21,6 +21,8 @@ fn main() -> eframe::Result {
             .with_title("Elvryn")
             .with_inner_size([1080.0, 720.0])
             .with_min_inner_size([480.0, 320.0])
+            // la barre de titre est dessinée par l'application
+            .with_decorations(false)
             .with_icon(ui::icons::app_icon(64)),
         renderer: eframe::Renderer::Glow,
         ..Default::default()

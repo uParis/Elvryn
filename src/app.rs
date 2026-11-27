@@ -226,6 +226,15 @@ impl App {
         toolbar::show(ui, &state)
     }
 
+    /// « *croquis.dessin — Elvryn », l'astérisque marquant des modifications non enregistrées.
+    fn title_text(&self) -> String {
+        format!(
+            "{}{} — Elvryn",
+            if self.modified() { "*" } else { "" },
+            self.file.name()
+        )
+    }
+
     fn modified(&self) -> bool {
         self.file.modified(self.ed.rev)
     }
@@ -420,11 +429,7 @@ impl App {
         {
             self.error = None;
         }
-        let title = format!(
-            "{}{} — Elvryn",
-            if self.modified() { "*" } else { "" },
-            self.file.name()
-        );
+        let title = self.title_text();
         if title != self.title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
             self.title = title;
@@ -442,7 +447,11 @@ impl App {
 
         let (events, shift) = ctx.input(|i| (i.events.clone(), i.modifiers.shift));
         let space = !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_down(Key::Space));
-        let over = |p: Pos2| rect.contains(p) && ctx.layer_id_at(p).is_none_or(|l| l == layer);
+        let over = |p: Pos2| {
+            rect.contains(p)
+                && ctx.layer_id_at(p).is_none_or(|l| l == layer)
+                && ui::titlebar::resize_direction(&ctx, p).is_none()
+        };
         let local = |p: Pos2| ((p.x - rect.min.x) as f64, (p.y - rect.min.y) as f64);
 
         for ev in &events {
@@ -537,6 +546,14 @@ impl eframe::App for App {
         self.popup_open = egui::Popup::is_any_open(&ctx);
         self.keys(&ctx);
         let (bytes, name) = (self.bytes(), self.file.name());
+        if ui::titlebar::visible(&ctx) {
+            let title = self.title_text();
+            egui::Panel::top("titre")
+                .exact_size(ui::titlebar::HEIGHT)
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(ui.visuals().panel_fill))
+                .show(ui, |ui| ui::titlebar::show(ui, &title));
+        }
         let bar = egui::Frame::new()
             .fill(ui.visuals().panel_fill)
             .inner_margin(egui::Margin::symmetric(8, 4));
@@ -555,5 +572,7 @@ impl eframe::App for App {
             .show(ui, |ui| self.canvas(ui));
         self.settings_panel(&ctx);
         self.window(&ctx);
+        // en dernier : le curseur des bords l'emporte sur celui des outils
+        ui::titlebar::resize_edges(&ctx);
     }
 }

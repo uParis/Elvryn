@@ -8,5 +8,6 @@ pub mod picker;
 pub mod settings;
 pub mod status;
 pub mod theme;
+pub mod titlebar;
 pub mod toolbar;
 pub mod widgets;
