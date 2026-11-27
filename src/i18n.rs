@@ -121,6 +121,8 @@ pub struct Texts {
     // barre d'état
     pub item: &'static str,
     pub items: &'static str,
+    /// Zéro prend le pluriel : « 0 items » en anglais, « 0 élément » en français.
+    pub zero_plural: bool,
     pub points: &'static str,
     pub units: [&'static str; 3],
     pub decimal: char,
@@ -131,6 +133,12 @@ impl Texts {
     /// « Nom (touche) » pour une infobulle.
     pub fn tip(&self, name: &str, key: &str) -> String {
         format!("{name} ({key})")
+    }
+
+    /// « 1 élément », « 2 éléments ».
+    pub fn count(&self, n: usize) -> String {
+        let plural = n > 1 || (n == 0 && self.zero_plural);
+        format!("{n} {}", if plural { self.items } else { self.item })
     }
 
     /// Remplace les `{}` du modèle, dans l'ordre.
@@ -230,6 +238,7 @@ pub static FR: Texts = Texts {
     png_filter: "Image PNG",
     item: "élément",
     items: "éléments",
+    zero_plural: false,
     points: "points",
     units: ["o", "Ko", "Mo"],
     decimal: ',',
@@ -309,6 +318,7 @@ pub static EN: Texts = Texts {
     png_filter: "PNG image",
     item: "item",
     items: "items",
+    zero_plural: true,
     points: "points",
     units: ["B", "KB", "MB"],
     decimal: '.',
@@ -318,6 +328,14 @@ pub static EN: Texts = Texts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_follow_each_language() {
+        assert_eq!(FR.count(0), "0 élément");
+        assert_eq!(FR.count(2), "2 éléments");
+        assert_eq!(EN.count(0), "0 items");
+        assert_eq!(EN.count(1), "1 item");
+    }
 
     #[test]
     fn templates_are_filled_in_order() {
