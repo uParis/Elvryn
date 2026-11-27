@@ -1764,6 +1764,7 @@ name = "paint"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "kurbo",
  "rfd",
  "serde",
  "serde_json",

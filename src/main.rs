@@ -19,7 +19,8 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("Paint")
             .with_inner_size([1080.0, 720.0])
-            .with_min_inner_size([480.0, 320.0]),
+            .with_min_inner_size([480.0, 320.0])
+            .with_icon(ui::icons::app_icon(64)),
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
