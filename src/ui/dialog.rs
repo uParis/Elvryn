@@ -2,6 +2,8 @@
 
 use eframe::egui::{self, Align, Color32, Layout, RichText};
 
+use crate::i18n::tr;
+
 pub enum Choice {
     Save,
     Discard,
@@ -10,25 +12,24 @@ pub enum Choice {
 
 /// « Enregistrer les modifications ? » ; `None` tant que rien n'est choisi.
 pub fn unsaved(ctx: &egui::Context, name: &str) -> Option<Choice> {
+    let t = tr();
     let mut choice = None;
     let resp = egui::Modal::new(egui::Id::unique("modifications")).show(ctx, |ui| {
         ui.set_width(380.0);
-        ui.label(RichText::new("Enregistrer les modifications ?").heading());
+        ui.label(RichText::new(t.save_changes).heading());
         ui.add_space(6.0);
-        ui.label(format!(
-            "« {name} » a des modifications qui ne sont pas enregistrées."
-        ));
+        ui.label(t.fill(t.unsaved_body, &[name]));
         ui.add_space(14.0);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button("Annuler").clicked() {
+            if ui.button(t.cancel).clicked() {
                 choice = Some(Choice::Cancel);
             }
-            if ui.button("Ne pas enregistrer").clicked() {
+            if ui.button(t.dont_save).clicked() {
                 choice = Some(Choice::Discard);
             }
             let accent = super::theme::accent(ui.visuals().dark_mode);
             let save = ui.add(
-                egui::Button::new(RichText::new("Enregistrer").color(Color32::WHITE)).fill(accent),
+                egui::Button::new(RichText::new(t.save_button).color(Color32::WHITE)).fill(accent),
             );
             if save.clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 choice = Some(Choice::Save);
@@ -49,7 +50,7 @@ pub fn error(ctx: &egui::Context, text: &str) -> bool {
         ui.label(text);
         ui.add_space(14.0);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button("OK").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            if ui.button(tr().ok).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 done = true;
             }
         });

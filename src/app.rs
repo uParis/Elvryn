@@ -50,8 +50,9 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // Ctrl + 0 et compagnie ne doivent pas zoomer l'interface
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
-        crate::ui::theme::install(&cc.egui_ctx);
         let prefs = Prefs::load();
+        crate::i18n::set(prefs.lang);
+        crate::ui::theme::install(&cc.egui_ctx, prefs.theme);
         let mut ed = Editor::new();
         ed.smooth = prefs.smooth;
         let mut app = Self {
@@ -135,6 +136,14 @@ impl App {
         }
         for c in changes {
             match c {
+                ui::settings::Change::Lang(lang) => {
+                    self.prefs.lang = lang;
+                    crate::i18n::set(lang);
+                }
+                ui::settings::Change::Theme(theme) => {
+                    self.prefs.theme = theme;
+                    ui::theme::apply(ctx, theme);
+                }
                 ui::settings::Change::Smooth(v) => {
                     self.prefs.smooth = v;
                     self.ed.smooth = v;
@@ -219,7 +228,7 @@ impl App {
         self.ed.finish();
         let name = match &self.file.path {
             Some(p) => files::display(p),
-            None => format!("Croquis.{}", files::EXT),
+            None => format!("{}.{}", crate::i18n::tr().sketch_file, files::EXT),
         };
         match files::pick_save(self.file.path.as_deref(), &name) {
             Some(path) => self.write_to(path),
@@ -235,10 +244,8 @@ impl App {
                 true
             }
             Err(e) => {
-                self.error = Some(format!(
-                    "Impossible d’enregistrer « {} » : {e}",
-                    files::display(&path)
-                ));
+                let t = crate::i18n::tr();
+                self.error = Some(t.fill(t.cannot_save, &[&files::display(&path), &e.to_string()]));
                 false
             }
         }
@@ -258,10 +265,8 @@ impl App {
             .map_err(|e| e.to_string())
             .and_then(|png| files::write(&path, png).map_err(|e| e.to_string()));
         if let Err(e) = written {
-            self.error = Some(format!(
-                "Impossible d’exporter « {} » : {e}",
-                files::display(&path)
-            ));
+            let t = crate::i18n::tr();
+            self.error = Some(t.fill(t.cannot_export, &[&files::display(&path), &e]));
         }
     }
 

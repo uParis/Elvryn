@@ -8,6 +8,7 @@ use super::icons::{self, Icon};
 use super::palette::{self, COLORS};
 use super::theme::{RADIUS, accent};
 use super::widgets::{custom_color, mix, slider, snap, swatch};
+use crate::i18n::tr;
 use crate::tools::Tool;
 
 pub enum Action {
@@ -54,51 +55,31 @@ pub fn icon_for(tool: Tool) -> Icon {
 }
 
 pub fn show(ui: &mut Ui, st: &State) -> Vec<Action> {
+    let t = tr();
     let mut out = Vec::new();
+    let ctrl = |k: &str| format!("Ctrl + {k}");
     ui.spacing_mut().item_spacing = vec2(2.0, 4.0);
     ui.horizontal_wrapped(|ui| {
-        btn(
-            ui,
-            &mut out,
-            Icon::New,
-            "Nouveau (Ctrl + N)",
-            false,
-            true,
-            Action::New,
-        );
-        btn(
-            ui,
-            &mut out,
-            Icon::Open,
-            "Ouvrir (Ctrl + O)",
-            false,
-            true,
-            Action::Open,
-        );
-        btn(
-            ui,
-            &mut out,
-            Icon::Save,
-            "Enregistrer (Ctrl + S)",
-            false,
-            true,
-            Action::Save,
-        );
-        btn(
-            ui,
-            &mut out,
-            Icon::Png,
-            "Exporter en image (Ctrl + Maj + E)",
-            false,
-            st.can_export,
-            Action::Png,
-        );
+        let file = [
+            (Icon::New, t.tip(t.new, &ctrl("N")), true, Action::New),
+            (Icon::Open, t.tip(t.open, &ctrl("O")), true, Action::Open),
+            (Icon::Save, t.tip(t.save, &ctrl("S")), true, Action::Save),
+            (
+                Icon::Png,
+                t.tip(t.export, &ctrl(&format!("{} + E", t.key_shift))),
+                st.can_export,
+                Action::Png,
+            ),
+        ];
+        for (icon, tip, enabled, action) in file {
+            btn(ui, &mut out, icon, &tip, false, enabled, action);
+        }
         separator(ui);
         btn(
             ui,
             &mut out,
             Icon::Undo,
-            "Annuler (Ctrl + Z)",
+            &t.tip(t.undo, &ctrl("Z")),
             false,
             st.can_undo,
             Action::Undo,
@@ -107,14 +88,14 @@ pub fn show(ui: &mut Ui, st: &State) -> Vec<Action> {
             ui,
             &mut out,
             Icon::Redo,
-            "Rétablir (Ctrl + Y)",
+            &t.tip(t.redo, &ctrl("Y")),
             false,
             st.can_redo,
             Action::Redo,
         );
         separator(ui);
         for tool in Tool::ALL {
-            let tip = format!("{} ({})", tool.name(), tool.key());
+            let tip = t.tip(tool.name(), &tool.key().to_string());
             btn(
                 ui,
                 &mut out,
@@ -130,14 +111,14 @@ pub fn show(ui: &mut Ui, st: &State) -> Vec<Action> {
         // couleurs
         ui.add_space(4.0);
         let mut preset = false;
-        for (hex, name) in COLORS {
+        for (i, hex) in COLORS.iter().enumerate() {
             let on = st.color.eq_ignore_ascii_case(hex);
             preset |= on;
-            if swatch(ui, palette::rgb(hex), on, name, BUTTON).clicked() {
-                out.push(Action::Color(hex.into()));
+            if swatch(ui, palette::rgb(hex), on, t.colors[i], BUTTON).clicked() {
+                out.push(Action::Color((*hex).into()));
             }
         }
-        if let Some(c) = custom_color(ui, st.color, !preset, "Autre couleur", BUTTON) {
+        if let Some(c) = custom_color(ui, st.color, !preset, t.pick_color, BUTTON) {
             out.push(Action::Color(c));
         }
         ui.add_space(10.0);
@@ -145,7 +126,7 @@ pub fn show(ui: &mut Ui, st: &State) -> Vec<Action> {
         // épaisseur
         let mut size = st.size;
         if slider(ui, &mut size, 1.0..=48.0, BUTTON)
-            .on_hover_text("Épaisseur")
+            .on_hover_text(t.size)
             .changed()
         {
             out.push(Action::Size(size));
@@ -164,7 +145,7 @@ pub fn show(ui: &mut Ui, st: &State) -> Vec<Action> {
             ui,
             &mut out,
             Icon::Grid,
-            "Grille (G)",
+            &t.tip(t.grid, "G"),
             st.grid,
             true,
             Action::Grid,
@@ -173,7 +154,7 @@ pub fn show(ui: &mut Ui, st: &State) -> Vec<Action> {
             ui,
             &mut out,
             Icon::Center,
-            "Recentrer (0)",
+            &t.tip(t.center, "0"),
             false,
             true,
             Action::Center,
@@ -182,7 +163,7 @@ pub fn show(ui: &mut Ui, st: &State) -> Vec<Action> {
             ui,
             &mut out,
             Icon::Full,
-            "Plein écran (F)",
+            &t.tip(t.fullscreen, "F"),
             false,
             true,
             Action::Full,
@@ -191,7 +172,7 @@ pub fn show(ui: &mut Ui, st: &State) -> Vec<Action> {
             ui,
             &mut out,
             Icon::Gear,
-            "Réglages",
+            t.settings,
             st.settings,
             true,
             Action::Settings,

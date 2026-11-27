@@ -111,7 +111,7 @@ pub fn show(ui: &mut Ui, id: Id, current: Color32) -> Option<Color32> {
             st.hsv = [h.h, h.s, h.v];
             changed = true;
         }
-        edit.on_hover_text("Code de la couleur");
+        edit.on_hover_text(crate::i18n::tr().color_code);
     });
 
     let out = changed.then(|| color_of(st.hsv));

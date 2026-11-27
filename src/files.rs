@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::doc::format::{self, NotASketch, Sketch};
+use crate::i18n::tr;
 
-pub const UNTITLED: &str = "Nouveau croquis";
 pub const EXT: &str = "dessin";
 
 #[derive(Default)]
@@ -31,10 +31,10 @@ impl File {
     }
 
     pub fn name(&self) -> String {
-        self.path
-            .as_deref()
-            .and_then(Path::file_name)
-            .map_or_else(|| UNTITLED.into(), |n| n.to_string_lossy().into_owned())
+        self.path.as_deref().and_then(Path::file_name).map_or_else(
+            || tr().untitled.into(),
+            |n| n.to_string_lossy().into_owned(),
+        )
     }
 
     pub fn modified(&self, rev: u64) -> bool {
@@ -49,8 +49,9 @@ impl File {
 
 /// Lit un croquis sur le disque.
 pub fn read(path: &Path) -> Result<Sketch, String> {
+    let t = tr();
     let bytes = std::fs::read(path)
-        .map_err(|e| format!("Impossible d’ouvrir « {} » : {e}", display(path)))?;
+        .map_err(|e| t.fill(t.cannot_open, &[&display(path), &e.to_string()]))?;
     let text = String::from_utf8(bytes).map_err(|_| NotASketch.to_string())?;
     format::read(&text).map_err(|e| e.to_string())
 }
@@ -67,16 +68,16 @@ pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
 
 pub fn pick_open() -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .set_title("Ouvrir un croquis")
-        .add_filter("Croquis", &[EXT])
+        .set_title(tr().open_title)
+        .add_filter(tr().sketch_filter, &[EXT])
         .add_filter("JSON", &["json"])
         .pick_file()
 }
 
 pub fn pick_save(current: Option<&Path>, name: &str) -> Option<PathBuf> {
     let mut dialog = rfd::FileDialog::new()
-        .set_title("Enregistrer le croquis")
-        .add_filter("Croquis", &[EXT])
+        .set_title(tr().save_title)
+        .add_filter(tr().sketch_filter, &[EXT])
         .set_file_name(name);
     if let Some(dir) = current.and_then(Path::parent) {
         dialog = dialog.set_directory(dir);
@@ -86,9 +87,9 @@ pub fn pick_save(current: Option<&Path>, name: &str) -> Option<PathBuf> {
 
 pub fn pick_png() -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .set_title("Exporter en image")
-        .add_filter("Image PNG", &["png"])
-        .set_file_name("Dessin.png")
+        .set_title(tr().export_title)
+        .add_filter(tr().png_filter, &["png"])
+        .set_file_name(format!("{}.png", tr().png_file))
         .save_file()
         .map(|p| with_ext(p, "png"))
 }
@@ -153,7 +154,7 @@ mod tests {
     #[test]
     fn the_file_knows_when_the_drawing_changed() {
         let mut f = File::default();
-        assert_eq!(f.name(), UNTITLED);
+        assert_eq!(f.name(), tr().untitled);
         assert!(!f.modified(0));
         assert!(f.modified(3));
         f.saved_at("x/Plan.dessin".into(), 3);

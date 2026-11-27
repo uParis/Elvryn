@@ -6,6 +6,7 @@ mod editor;
 mod export;
 mod files;
 mod history;
+mod i18n;
 mod num;
 mod prefs;
 mod tools;

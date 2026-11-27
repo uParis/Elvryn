@@ -4,6 +4,8 @@
 //! système : rien n'est ajouté à l'exécutable, et egui garde sa police si elle manque.
 
 use std::path::PathBuf;
+
+use crate::prefs::ThemeChoice;
 use std::sync::Arc;
 
 use eframe::egui::{
@@ -25,9 +27,18 @@ pub fn accent(dark: bool) -> Color32 {
     }
 }
 
-pub fn install(ctx: &egui::Context) {
+/// Applique le thème choisi dans les réglages.
+pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
+    ctx.set_theme(match choice {
+        ThemeChoice::System => ThemePreference::System,
+        ThemeChoice::Light => ThemePreference::Light,
+        ThemeChoice::Dark => ThemePreference::Dark,
+    });
+}
+
+pub fn install(ctx: &egui::Context, choice: ThemeChoice) {
     ctx.set_fonts(fonts());
-    ctx.options_mut(|o| o.theme_preference = ThemePreference::System);
+    apply(ctx, choice);
     for theme in [Theme::Dark, Theme::Light] {
         ctx.set_visuals_of(theme, visuals(theme == Theme::Dark));
         ctx.style_mut_of(theme, |s| {

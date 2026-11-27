@@ -5,12 +5,25 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::doc::parse_hex;
+use crate::i18n::Lang;
 
 pub const DEFAULT_BG: &str = "#202124";
+
+/// Thème de l'interface : celui de Windows, ou toujours clair, ou toujours sombre.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeChoice {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    pub lang: Lang,
+    pub theme: ThemeChoice,
     pub smooth: bool,
     pub grid: bool,
     pub bg: String,
@@ -19,6 +32,8 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
+            lang: Lang::Fr,
+            theme: ThemeChoice::System,
             smooth: true,
             grid: true,
             bg: DEFAULT_BG.into(),
