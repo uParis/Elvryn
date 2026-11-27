@@ -54,4 +54,8 @@ Le JSON de la version web, écrit à l'octet près comme elle l'écrit :
 `sm` vaut `1` quand le trait est lissé. Les fichiers de `tests/fixtures` sont produits par le code de la version web
 (`node tests/fixtures/generer.mjs`) et les tests vérifient qu'ils se relisent et se réécrivent à l'identique.
 
+La barre d'outils reprend celle de la version web ; ses icônes sont dessinées en vectoriel,
+nettes à toutes les tailles. Le thème clair ou sombre suit celui de Windows. Le panneau des
+réglages (l'engrenage) règle le lissage du trait, la grille et la couleur du fond.
+
 Les réglages sont gardés dans `%APPDATA%\paint-rs\reglages.json`.
