@@ -22,6 +22,10 @@ cargo test
 | R, C, L | Rectangle, cercle, ligne |
 | Maj | Carré, cercle parfait |
 | E | Gomme : efface le trait entier qu'elle touche |
+| S | Sélection : clic, Maj + clic pour ajouter, rectangle de sélection, glisser pour déplacer |
+| Suppr | Supprimer la sélection |
+| Ctrl + A | Tout sélectionner |
+| Échap | Désélectionner |
 | H, Espace maintenu, clic molette ou clic droit | Déplacer la vue |
 | Molette | Zoom autour du curseur, de 8 % à 1600 % |
 | Maj + molette | Défilement horizontal |

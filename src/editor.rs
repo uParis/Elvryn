@@ -3,7 +3,7 @@
 //! Les positions reçues sont en points d'écran, relatives au coin du canevas.
 
 use crate::doc::{DEFAULT_INK, Doc, Kind, ObjRef};
-use crate::history::{History, Op};
+use crate::history::{History, Op, apply};
 use crate::num::to_fixed;
 use crate::tools::{Tool, hit};
 use crate::view::camera::Camera;
@@ -29,6 +29,10 @@ pub enum Gesture {
         ly: f64,
         erased: Vec<ObjRef>,
     },
+    /// Déplacement de la sélection : point de départ dans le monde, décalage déjà appliqué.
+    Move { ox: f64, oy: f64, dx: f64, dy: f64 },
+    /// Rectangle de sélection en points d'écran : coin d'ancrage et rectangle courant.
+    Band { ax: f64, ay: f64, rect: [f64; 4] },
 }
 
 pub struct Editor {
@@ -78,7 +82,7 @@ impl Editor {
         self.gesture.is_some()
     }
 
-    pub fn down(&mut self, sx: f64, sy: f64, btn: Btn, _shift: bool, space: bool) {
+    pub fn down(&mut self, sx: f64, sy: f64, btn: Btn, shift: bool, space: bool) {
         if self.gesture.is_some() {
             return;
         }
@@ -129,7 +133,51 @@ impl Editor {
                     erased,
                 },
             ));
+        } else if self.tool == Tool::Select {
+            self.select_down(sx, sy, wx, wy, btn, shift);
         }
+    }
+
+    /// Sélection : un clic prend le trait du dessus (Maj l'ajoute), un clic dans la
+    /// sélection la déplace, un clic dans le vide commence un rectangle de sélection.
+    fn select_down(&mut self, sx: f64, sy: f64, wx: f64, wy: f64, btn: Btn, shift: bool) {
+        let r = 6.0 / self.cam.z;
+        let target = self
+            .doc
+            .objs
+            .iter()
+            .rev()
+            .find(|o| hit(&o.borrow(), wx, wy, r))
+            .map(|o| o.borrow().id);
+        if let Some(id) = target
+            && !self.doc.sel.contains(&id)
+        {
+            if !shift {
+                self.doc.sel.clear();
+            }
+            self.doc.sel.insert(id);
+        }
+        let inside = self
+            .selection_bounds()
+            .is_some_and(|b| wx >= b[0] && wx <= b[2] && wy >= b[1] && wy <= b[3]);
+        let g = if target.is_some() || inside {
+            Gesture::Move {
+                ox: wx,
+                oy: wy,
+                dx: 0.0,
+                dy: 0.0,
+            }
+        } else {
+            if !shift {
+                self.doc.sel.clear();
+            }
+            Gesture::Band {
+                ax: sx,
+                ay: sy,
+                rect: [sx, sy, sx, sy],
+            }
+        };
+        self.gesture = Some((btn, g));
     }
 
     pub fn drag(&mut self, sx: f64, sy: f64, shift: bool) {
@@ -157,6 +205,25 @@ impl Editor {
                     erase_at(&mut self.doc, self.size, x, y, erased);
                 }
                 (*lx, *ly) = (wx, wy);
+            }
+            Gesture::Move { ox, oy, dx, dy } => {
+                let (wx, wy) = self.cam.s2w(sx, sy);
+                let (ddx, ddy) = (wx - *ox - *dx, wy - *oy - *dy);
+                let objs = selected(&self.doc);
+                apply(
+                    &mut self.doc,
+                    &Op::Move {
+                        objs,
+                        dx: ddx,
+                        dy: ddy,
+                    },
+                    false,
+                );
+                *dx += ddx;
+                *dy += ddy;
+            }
+            Gesture::Band { ax, ay, rect } => {
+                *rect = [ax.min(sx), ay.min(sy), ax.max(sx), ay.max(sy)];
             }
             Gesture::Draw(o) => {
                 let (wx, wy) = self.cam.s2w(sx, sy);
@@ -215,6 +282,83 @@ impl Editor {
                 self.run(Op::Del(erased));
             }
             Gesture::Erase { .. } => {}
+            Gesture::Move { dx, dy, .. } => {
+                // le geste est déjà joué : on l'enregistre d'un bloc
+                if dx != 0.0 || dy != 0.0 {
+                    let objs = selected(&self.doc);
+                    self.hist.record(Op::Move { objs, dx, dy });
+                    self.rev += 1;
+                }
+            }
+            Gesture::Band { rect, .. } => {
+                let (a, b) = self.cam.s2w(rect[0], rect[1]);
+                let (c, d) = self.cam.s2w(rect[2], rect[3]);
+                for o in &self.doc.objs {
+                    let o = o.borrow();
+                    let bb = o.bbox();
+                    if bb[0] < c && bb[2] > a && bb[1] < d && bb[3] > b {
+                        self.doc.sel.insert(o.id);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Le rectangle de sélection en cours, en points d'écran.
+    pub fn band(&self) -> Option<[f64; 4]> {
+        match &self.gesture {
+            Some((_, Gesture::Band { rect, .. })) => Some(*rect),
+            _ => None,
+        }
+    }
+
+    pub fn moving(&self) -> bool {
+        matches!(self.gesture, Some((_, Gesture::Move { .. })))
+    }
+
+    /// Boîte englobante des traits sélectionnés.
+    pub fn selection_bounds(&self) -> Option<[f64; 4]> {
+        crate::doc::union(selected(&self.doc).iter().map(|o| o.borrow().bbox()))
+    }
+
+    /// Ctrl + A : tout le dessin.
+    pub fn select_all(&mut self) {
+        self.set_tool(Tool::Select);
+        self.doc.sel = self.doc.objs.iter().map(|o| o.borrow().id).collect();
+    }
+
+    /// Suppr : retire la sélection du dessin.
+    pub fn delete_selection(&mut self) -> bool {
+        if self.doc.sel.is_empty() {
+            return false;
+        }
+        let objs = selected(&self.doc);
+        self.run(Op::Del(objs));
+        self.doc.sel.clear();
+        true
+    }
+
+    /// Nouvelle couleur de trait ; elle s'applique aussi à la sélection.
+    pub fn set_color(&mut self, color: &str) {
+        self.color = color.to_owned();
+        let objs = selected(&self.doc);
+        for o in &objs {
+            o.borrow_mut().set_color(color);
+        }
+        if !objs.is_empty() {
+            self.rev += 1;
+        }
+    }
+
+    /// Nouvelle épaisseur ; elle s'applique aussi à la sélection.
+    pub fn set_size(&mut self, size: f64) {
+        self.size = size;
+        let objs = selected(&self.doc);
+        for o in &objs {
+            o.borrow_mut().set_size(size);
+        }
+        if !objs.is_empty() {
+            self.rev += 1;
         }
     }
 
@@ -255,6 +399,18 @@ impl Editor {
             self.doc.sel.clear();
         }
     }
+}
+
+/// Les traits sélectionnés, dans l'ordre d'empilement.
+fn selected(doc: &Doc) -> Vec<ObjRef> {
+    if doc.sel.is_empty() {
+        return Vec::new();
+    }
+    doc.objs
+        .iter()
+        .filter(|o| doc.sel.contains(&o.borrow().id))
+        .cloned()
+        .collect()
 }
 
 /// La gomme efface les traits entiers qu'elle touche.
@@ -343,6 +499,104 @@ mod tests {
         let o = ed.doc.objs[0].borrow();
         assert!(!o.smooth);
         assert_eq!(o.kind, Kind::Ellipse);
+    }
+
+    /// Trois traits horizontaux, en y = 0, 100 et 200.
+    fn three_strokes() -> Editor {
+        let mut ed = Editor::new();
+        for y in [0.0, 100.0, 200.0] {
+            let o = ed
+                .doc
+                .mk(Kind::Brush, DEFAULT_INK, 4.0, false, vec![0.0, y, 50.0, y]);
+            ed.run(Op::Add(vec![o]));
+        }
+        ed.set_tool(Tool::Select);
+        ed
+    }
+
+    fn click(ed: &mut Editor, x: f64, y: f64, shift: bool) {
+        ed.down(x, y, Btn::Left, shift, false);
+        ed.up(Btn::Left);
+    }
+
+    fn ids(ed: &Editor) -> Vec<u64> {
+        let mut v: Vec<u64> = ed.doc.sel.iter().copied().collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn click_selects_shift_click_adds_empty_click_clears() {
+        let mut ed = three_strokes();
+        click(&mut ed, 25.0, 1.0, false);
+        assert_eq!(ids(&ed), vec![1]);
+        click(&mut ed, 25.0, 101.0, false);
+        assert_eq!(ids(&ed), vec![2]);
+        click(&mut ed, 25.0, 201.0, true);
+        assert_eq!(ids(&ed), vec![2, 3]);
+        click(&mut ed, 300.0, 300.0, false);
+        assert!(ed.doc.sel.is_empty());
+    }
+
+    #[test]
+    fn band_selects_what_it_touches() {
+        let mut ed = three_strokes();
+        ed.down(-10.0, 90.0, Btn::Left, false, false);
+        ed.drag(20.0, 250.0, false);
+        assert!(ed.band().is_some());
+        ed.up(Btn::Left);
+        assert_eq!(ids(&ed), vec![2, 3]);
+        // Maj garde ce qui était pris
+        ed.down(60.0, -10.0, Btn::Left, true, false);
+        ed.drag(40.0, 10.0, true);
+        ed.up(Btn::Left);
+        assert_eq!(ids(&ed), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn dragging_moves_the_selection_as_one_operation() {
+        let mut ed = three_strokes();
+        click(&mut ed, 25.0, 1.0, false);
+        click(&mut ed, 25.0, 101.0, true);
+        // on attrape la sélection dans le vide entre les deux traits
+        ed.down(25.0, 50.0, Btn::Left, false, false);
+        ed.drag(30.0, 60.0, false);
+        ed.drag(35.0, 70.0, false);
+        ed.up(Btn::Left);
+        assert_eq!(ed.doc.objs[0].borrow().p, vec![10.0, 20.0, 60.0, 20.0]);
+        assert_eq!(ed.doc.objs[1].borrow().p, vec![10.0, 120.0, 60.0, 120.0]);
+        assert_eq!(ed.doc.objs[2].borrow().p, vec![0.0, 200.0, 50.0, 200.0]);
+        ed.undo();
+        assert_eq!(ed.doc.objs[0].borrow().p, vec![0.0, 0.0, 50.0, 0.0]);
+        assert_eq!(ed.doc.objs.len(), 3);
+    }
+
+    #[test]
+    fn delete_removes_the_selection_and_undo_restores_it() {
+        let mut ed = three_strokes();
+        click(&mut ed, 25.0, 101.0, false);
+        assert!(ed.delete_selection());
+        assert_eq!(ed.doc.objs.len(), 2);
+        assert!(!ed.delete_selection());
+        ed.undo();
+        assert_eq!(ed.doc.objs.len(), 3);
+    }
+
+    #[test]
+    fn color_and_size_apply_to_the_selection() {
+        let mut ed = three_strokes();
+        ed.select_all();
+        assert_eq!(ed.doc.sel.len(), 3);
+        ed.set_color("#e5484d");
+        ed.set_size(10.0);
+        for o in &ed.doc.objs {
+            assert_eq!(o.borrow().color(), "#e5484d");
+            assert_eq!(o.borrow().bbox()[0], -5.0);
+        }
+        ed.set_tool(Tool::Brush);
+        assert!(ed.doc.sel.is_empty());
+        ed.set_color("#3b82f6");
+        assert_eq!(ed.doc.objs[0].borrow().color(), "#e5484d");
     }
 
     /// Un trait vertical en x = 50, de y = 0 à y = 100.

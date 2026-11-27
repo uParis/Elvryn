@@ -51,6 +51,7 @@ impl PaintApp {
                     Key::Z if modifiers.shift => self.ed.redo(),
                     Key::Z => self.ed.undo(),
                     Key::Y => self.ed.redo(),
+                    Key::A => self.ed.select_all(),
                     _ => {}
                 }
                 continue;
@@ -75,6 +76,9 @@ impl PaintApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
                 }
                 Key::Escape => self.ed.doc.sel.clear(),
+                Key::Delete | Key::Backspace => {
+                    self.ed.delete_selection();
+                }
                 // « 0 » se tape sans Maj sur un clavier azerty : on regarde aussi la touche physique
                 _ if key == Key::Num0 || physical_key == Some(Key::Num0) => self.ed.recenter(),
                 _ => {}
@@ -156,6 +160,8 @@ impl PaintApp {
         if self.hover.is_some() {
             ctx.set_cursor_icon(if self.ed.panning() {
                 CursorIcon::Grabbing
+            } else if self.ed.moving() {
+                CursorIcon::Move
             } else if space || self.ed.tool == Tool::Hand {
                 CursorIcon::Grab
             } else {

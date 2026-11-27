@@ -4,7 +4,7 @@ pub mod camera;
 pub mod grid;
 pub mod render;
 
-use eframe::egui::{Color32, Painter, Pos2, Rect, Stroke};
+use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, pos2};
 
 use crate::doc::{lum, parse_hex};
 use crate::editor::Editor;
@@ -50,6 +50,38 @@ pub fn paint(
         render::draw_obj(&mut shapes, &o.borrow(), &xf);
     }
     painter.extend(shapes);
+
+    // la sélection : un cadre pointillé un peu plus large que les traits
+    let accent = Color32::from_rgb(0x4e, 0xa1, 0xff);
+    let line = Stroke::new(1.0, accent);
+    // un trait d'un point tombe net quand il passe au milieu d'un pixel
+    let crisp = |v: f32| ((v * ppp).floor() + 0.5) / ppp;
+    if let Some(b) = ed.selection_bounds() {
+        let (a, c) = (xf.pt(b[0], b[1]), xf.pt(b[2], b[3]));
+        let r = Rect::from_min_max(
+            pos2(crisp(a.x - 4.0), crisp(a.y - 4.0)),
+            pos2(crisp(c.x + 4.0), crisp(c.y + 4.0)),
+        );
+        let path = [
+            r.left_top(),
+            r.right_top(),
+            r.right_bottom(),
+            r.left_bottom(),
+            r.left_top(),
+        ];
+        painter.extend(Shape::dashed_line(&path, line, 5.0, 4.0));
+    }
+    if let Some([x0, y0, x1, y1]) = ed.band() {
+        let at = |x: f64, y: f64| pos2(crisp(rect.min.x + x as f32), crisp(rect.min.y + y as f32));
+        let r = Rect::from_min_max(at(x0, y0), at(x1, y1));
+        painter.rect(
+            r,
+            0.0,
+            Color32::from_rgba_unmultiplied(78, 161, 255, 31),
+            line,
+            StrokeKind::Middle,
+        );
+    }
 
     // le curseur du pinceau et de la gomme montre leur taille réelle
     if let Some(at) = hover
