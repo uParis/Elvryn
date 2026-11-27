@@ -1,0 +1,3 @@
+# Un seul exécutable : le runtime C est lié dans le binaire, rien à installer à côté.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

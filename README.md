@@ -6,6 +6,11 @@ et un croquis enregistré pèse quelques kilo-octets.
 
 C'est la version de bureau du Paint de mon portfolio : mêmes outils, mêmes raccourcis, même format de fichier `.dessin`.
 
+## Installer
+
+Télécharger `Elvryn.exe` dans les [releases](../../releases) et le lancer : c'est un seul fichier, sans installation
+ni rien à placer à côté. L'interface est en français ou en anglais, en thème clair ou sombre.
+
 ## Compiler
 
 ```sh
@@ -13,6 +18,10 @@ cargo run             # version de développement
 cargo build --release # target/release/Elvryn.exe, un seul fichier
 cargo test
 ```
+
+Le runtime C est lié dans l'exécutable (`.cargo/config.toml`). L'icône de l'exécutable est dessinée à la
+compilation (`build.rs`) à partir du même tracé que celle de la fenêtre ; il faut le compilateur de
+ressources du SDK Windows (`rc.exe`), sans quoi l'exécutable garde l'icône par défaut.
 
 ## Raccourcis
 
@@ -42,6 +51,18 @@ cargo test
 
 Un fichier `.dessin` peut aussi être passé en argument (`Elvryn.exe croquis.dessin`), ce que fait « Ouvrir avec » de Windows.
 
+## Couleurs et palettes
+
+La barre montre la palette choisie, puis la dernière couleur libre, puis le sélecteur de couleur.
+Le sélecteur propose d'ajouter la couleur à la palette ; un clic droit sur une couleur la retire.
+Dans les réglages (l'engrenage), on crée, renomme, supprime et choisit ses palettes. La palette
+« Classique » reprend les dix couleurs de la version web.
+
+## Réglages
+
+Langue (français ou anglais), thème (celui de Windows, clair ou sombre), lissage du trait, couleur du fond,
+palettes. Ils sont gardés dans `%APPDATA%\Elvryn\reglages.json`.
+
 ## Le format `.dessin`
 
 Le JSON de la version web, écrit à l'octet près comme elle l'écrit :
@@ -53,9 +74,3 @@ Le JSON de la version web, écrit à l'octet près comme elle l'écrit :
 `t` vaut `b` (pinceau), `l` (ligne), `r` (rectangle) ou `e` (ellipse) ; `p` donne les coordonnées du monde à plat ;
 `sm` vaut `1` quand le trait est lissé. Les fichiers de `tests/fixtures` sont produits par le code de la version web
 (`node tests/fixtures/generer.mjs`) et les tests vérifient qu'ils se relisent et se réécrivent à l'identique.
-
-La barre d'outils reprend celle de la version web ; ses icônes sont dessinées en vectoriel,
-nettes à toutes les tailles. Le thème clair ou sombre suit celui de Windows. Le panneau des
-réglages (l'engrenage) règle le lissage du trait, la grille et la couleur du fond.
-
-Les réglages sont gardés dans `%APPDATA%\Elvryn\reglages.json`.
