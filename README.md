@@ -22,6 +22,7 @@ cargo test
 | Ctrl + O | Ouvrir |
 | Ctrl + S | Enregistrer |
 | Ctrl + Maj + S | Enregistrer sous |
+| Ctrl + Maj + E | Exporter en PNG : tout le dessin, marge de 24, échelle 2, 4000 px au plus |
 | B | Pinceau |
 | R, C, L | Rectangle, cercle, ligne |
 | Maj | Carré, cercle parfait |
