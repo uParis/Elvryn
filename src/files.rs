@@ -57,9 +57,9 @@ pub fn read(path: &Path) -> Result<Sketch, String> {
 
 /// Écrit d'abord à côté, puis remplace : un enregistrement interrompu ne laisse jamais
 /// un croquis à moitié écrit.
-pub fn write(path: &Path, text: &str) -> std::io::Result<()> {
-    let tmp = path.with_extension(format!("{EXT}.tmp"));
-    std::fs::write(&tmp, text)?;
+pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let tmp = with_ext(path.to_path_buf(), "tmp");
+    std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })
@@ -82,6 +82,15 @@ pub fn pick_save(current: Option<&Path>, name: &str) -> Option<PathBuf> {
         dialog = dialog.set_directory(dir);
     }
     dialog.save_file().map(|p| with_ext(p, EXT))
+}
+
+pub fn pick_png() -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Exporter en image")
+        .add_filter("Image PNG", &["png"])
+        .set_file_name("Dessin.png")
+        .save_file()
+        .map(|p| with_ext(p, "png"))
 }
 
 /// Ajoute l'extension quand elle manque.
