@@ -11,3 +11,4 @@ pub mod theme;
 pub mod titlebar;
 pub mod toolbar;
 pub mod widgets;
+pub mod window_frame;

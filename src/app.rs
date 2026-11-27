@@ -57,6 +57,7 @@ impl App {
         let prefs = Prefs::load();
         crate::i18n::set(prefs.lang);
         crate::ui::theme::install(&cc.egui_ctx, prefs.theme);
+        crate::ui::window_frame::install(cc);
         let mut ed = Editor::new();
         ed.smooth = prefs.smooth;
         let mut app = Self {
