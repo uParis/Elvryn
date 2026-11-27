@@ -32,12 +32,12 @@ pub fn install(ctx: &egui::Context) {
         ctx.set_visuals_of(theme, visuals(theme == Theme::Dark));
         ctx.style_mut_of(theme, |s| {
             s.text_styles = [
-                (TextStyle::Small, FontId::proportional(11.5)),
-                (TextStyle::Body, FontId::proportional(13.5)),
-                (TextStyle::Button, FontId::proportional(13.5)),
+                (TextStyle::Small, FontId::proportional(11.0)),
+                (TextStyle::Body, FontId::proportional(13.0)),
+                (TextStyle::Button, FontId::proportional(13.0)),
                 (
                     TextStyle::Heading,
-                    FontId::new(16.0, FontFamily::Name(BOLD.into())),
+                    FontId::new(15.0, FontFamily::Name(BOLD.into())),
                 ),
                 (TextStyle::Monospace, FontId::monospace(12.5)),
             ]
