@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::doc::format::{self, NotASketch, Sketch};
+use crate::doc::format::{self, Sketch};
 use crate::i18n::tr;
 
 pub const EXT: &str = "dessin";
@@ -52,8 +52,8 @@ pub fn read(path: &Path) -> Result<Sketch, String> {
     let t = tr();
     let bytes = std::fs::read(path)
         .map_err(|e| t.fill(t.cannot_open, &[&display(path), &e.to_string()]))?;
-    let text = String::from_utf8(bytes).map_err(|_| NotASketch.to_string())?;
-    format::read(&text).map_err(|e| e.to_string())
+    let text = String::from_utf8(bytes).map_err(|_| t.not_a_sketch.to_owned())?;
+    format::read(&text).map_err(|_| t.not_a_sketch.to_owned())
 }
 
 /// Écrit d'abord à côté, puis remplace : un enregistrement interrompu ne laisse jamais
@@ -147,7 +147,7 @@ mod tests {
         assert!(!dir.join("essai.dessin.tmp").exists());
         assert_eq!(read(&path).unwrap().items.len(), 1);
         std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
-        assert_eq!(read(&path).unwrap_err(), NotASketch.to_string());
+        assert_eq!(read(&path).unwrap_err(), tr().not_a_sketch);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

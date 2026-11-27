@@ -2,7 +2,7 @@
 // serial(), load(), mk(), zIdx() et le déplacement sont recopiés tels quels de Paint (portfolio) ;
 // seuls le DOM, les sons et l'historique sont retirés.
 //
-//   node tests/fixtures/generer.mjs
+//   node crates/elvryn-core/tests/fixtures/generer.mjs
 //
 // croquis.dessin             un croquis tracé comme dans le navigateur
 // desordre.json              un fichier abîmé : types inconnus, couleurs et épaisseurs invalides

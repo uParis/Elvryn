@@ -29,7 +29,12 @@ pub const LIGHT_INK: &str = "#f4f4f5";
 pub const DARK_INK: &str = "#111214";
 
 pub fn rgb(hex: &str) -> Color32 {
-    parse_hex(hex).unwrap_or(Color32::WHITE)
+    parse_hex(hex).map_or(Color32::WHITE, color32)
+}
+
+/// Une couleur du moteur pour egui.
+pub fn color32(c: crate::doc::Rgb) -> Color32 {
+    Color32::from_rgb(c.r, c.g, c.b)
 }
 
 /// `#rrggbb` en minuscules, comme le sélecteur de couleur du navigateur.

@@ -8,8 +8,8 @@ use std::fmt;
 use serde_json::Value;
 
 use super::{DEFAULT_INK, Kind, ObjRef, parse_hex};
+use crate::camera::{Camera, ZOOM_MAX, ZOOM_MIN};
 use crate::num::{js_number, js_round, string_to_number, to_fixed};
-use crate::view::camera::{Camera, ZOOM_MAX, ZOOM_MIN};
 
 /// Épaisseur maximale acceptée à la lecture.
 pub const MAX_SIZE: f64 = 64.0;
@@ -36,7 +36,8 @@ pub struct NotASketch;
 
 impl fmt::Display for NotASketch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(crate::i18n::tr().not_a_sketch)
+        // le message affiché vient de l'application, dans sa langue
+        f.write_str("not a sketch")
     }
 }
 

@@ -1,7 +1,6 @@
 //! Vue : caméra, grille et rendu du canevas.
 
 pub mod cache;
-pub mod camera;
 pub mod grid;
 pub mod render;
 
@@ -25,7 +24,7 @@ pub fn paint(
 ) {
     let bg = parse_hex(&prefs.bg)
         .or_else(|| parse_hex(DEFAULT_BG))
-        .unwrap_or(Color32::BLACK);
+        .map_or(Color32::BLACK, crate::ui::palette::color32);
     let light = lum(&prefs.bg) > 0.5;
     painter.rect_filled(rect, 0.0, bg);
     let cam = ed.cam;

@@ -6,6 +6,7 @@ use eframe::egui::{
     self, CursorIcon, Event, Key, MouseWheelUnit, PointerButton, Pos2, Sense, Ui, ViewportCommand,
 };
 
+use crate::camera::Camera;
 use crate::doc::format::{self, Sketch};
 use crate::editor::{Btn, Editor};
 use crate::export;
@@ -15,7 +16,6 @@ use crate::tools::Tool;
 use crate::ui::toolbar::{self, Action};
 use crate::ui::{self, dialog, palette, status};
 use crate::view;
-use crate::view::camera::Camera;
 
 /// Un cran de molette, en pixels comme le navigateur le compte.
 const WHEEL_LINE: f64 = 100.0;

@@ -739,6 +739,7 @@ name = "elvryn"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "elvryn-core",
  "kurbo",
  "raw-window-handle",
  "rfd",
@@ -747,6 +748,14 @@ dependencies = [
  "tiny-skia",
  "windows-sys 0.61.2",
  "winresource",
+]
+
+[[package]]
+name = "elvryn-core"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tiny-skia",
 ]
 
 [[package]]

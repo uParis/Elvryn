@@ -24,19 +24,6 @@ impl Tool {
         Tool::Hand,
     ];
 
-    pub fn name(self) -> &'static str {
-        let t = crate::i18n::tr();
-        match self {
-            Tool::Brush => t.brush,
-            Tool::Rect => t.rect,
-            Tool::Ellipse => t.ellipse,
-            Tool::Line => t.line,
-            Tool::Eraser => t.eraser,
-            Tool::Select => t.select,
-            Tool::Hand => t.hand,
-        }
-    }
-
     /// La lettre qui choisit l'outil.
     pub fn key(self) -> char {
         match self {

@@ -16,8 +16,12 @@ ni rien à placer à côté. L'interface est en français ou en anglais, en thè
 ```sh
 cargo run             # version de développement
 cargo build --release # target/release/Elvryn.exe, un seul fichier
-cargo test
+cargo test --workspace
+cargo build -p elvryn-core --target wasm32-unknown-unknown   # le moteur seul, en WebAssembly
 ```
+
+Le moteur de dessin (`crates/elvryn-core` : modèle, format `.dessin`, historique, outils, caméra, export PNG) ne
+dépend d'aucune interface graphique ni du système ; l'application l'habille.
 
 Le runtime C est lié dans l'exécutable (`.cargo/config.toml`). L'icône de l'exécutable est dessinée à la
 compilation (`build.rs`) à partir du même tracé que celle de la fenêtre ; il faut le compilateur de
@@ -83,5 +87,5 @@ Le JSON de la version web, écrit à l'octet près comme elle l'écrit :
 ```
 
 `t` vaut `b` (pinceau), `l` (ligne), `r` (rectangle) ou `e` (ellipse) ; `p` donne les coordonnées du monde à plat ;
-`sm` vaut `1` quand le trait est lissé. Les fichiers de `tests/fixtures` sont produits par le code de la version web
-(`node tests/fixtures/generer.mjs`) et les tests vérifient qu'ils se relisent et se réécrivent à l'identique.
+`sm` vaut `1` quand le trait est lissé. Les fichiers de `crates/elvryn-core/tests/fixtures` sont produits par le code de
+la version web (`node crates/elvryn-core/tests/fixtures/generer.mjs`) et les tests vérifient qu'ils se relisent et se réécrivent à l'identique.

@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use eframe::egui::{Mesh, Pos2, Vec2, pos2};
 use eframe::epaint::{TessellationOptions, Tessellator, Vertex};
 
-use super::camera::Camera;
 use super::render::{Xf, draw_obj};
+use crate::camera::Camera;
 use crate::doc::Obj;
 
 struct Entry {

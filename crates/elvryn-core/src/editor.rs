@@ -2,11 +2,11 @@
 //!
 //! Les positions reçues sont en points d'écran, relatives au coin du canevas.
 
+use crate::camera::Camera;
 use crate::doc::{DEFAULT_INK, Doc, Kind, ObjRef};
 use crate::history::{History, Op, apply};
 use crate::num::to_fixed;
 use crate::tools::{Tool, hit};
-use crate::view::camera::Camera;
 
 /// Le pinceau n'ajoute un point qu'après ce déplacement à l'écran.
 const BRUSH_STEP_PX: f64 = 1.6;

@@ -1,15 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
-mod doc;
-mod editor;
-mod export;
+// le moteur, sous les mêmes chemins qu'avant
+use elvryn_core::{camera, doc, editor, export, tools};
 mod files;
-mod history;
 mod i18n;
-mod num;
 mod prefs;
-mod tools;
 mod ui;
 mod view;
 
