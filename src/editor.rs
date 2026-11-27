@@ -78,6 +78,7 @@ impl Editor {
         matches!(self.gesture, Some((_, Gesture::Pan { .. })))
     }
 
+    #[cfg(test)]
     pub fn busy(&self) -> bool {
         self.gesture.is_some()
     }
