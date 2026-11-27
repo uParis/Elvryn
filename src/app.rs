@@ -36,6 +36,7 @@ pub struct PaintApp {
     error: Option<String>,
     quitting: bool,
     title: String,
+    cache: view::cache::StrokeCache,
     /// Poids du fichier, recalculé quand le dessin ou le fond change.
     weight: (u64, String, usize),
 }
@@ -56,6 +57,7 @@ impl PaintApp {
             error: None,
             quitting: false,
             title: String::new(),
+            cache: Default::default(),
             weight: (u64::MAX, String::new(), 0),
         };
         // « Ouvrir avec » et le double-clic passent le fichier en argument
@@ -359,6 +361,7 @@ impl PaintApp {
             &self.prefs,
             hover,
             ppp,
+            &mut self.cache,
         );
     }
 }

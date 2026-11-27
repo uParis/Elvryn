@@ -55,6 +55,8 @@ pub struct Obj {
     /// Coordonnées du monde à plat : x, y, x, y…
     pub p: Vec<f64>,
     bb: Cell<Option<[f64; 4]>>,
+    /// Augmente à chaque changement de forme ou de couleur : le rendu sait quoi refaire.
+    ver: Cell<u64>,
 }
 
 pub type ObjRef = Rc<RefCell<Obj>>;
@@ -73,6 +75,7 @@ impl Obj {
         if let Some(rgb) = parse_hex(color) {
             self.color = color.to_owned();
             self.rgb = rgb;
+            self.ver.set(self.ver.get() + 1);
         }
     }
 
@@ -84,6 +87,11 @@ impl Obj {
     /// À appeler après avoir changé les points ou l'épaisseur.
     pub fn touch(&self) {
         self.bb.set(None);
+        self.ver.set(self.ver.get() + 1);
+    }
+
+    pub fn ver(&self) -> u64 {
+        self.ver.get()
     }
 
     /// Boîte englobante [x0, y0, x1, y1], épaisseur du trait comprise.
@@ -153,6 +161,7 @@ impl Doc {
             smooth,
             p,
             bb: Cell::new(None),
+            ver: Cell::new(0),
         }))
     }
 
