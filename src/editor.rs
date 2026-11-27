@@ -242,8 +242,7 @@ mod tests {
         ed.drag(to.0, to.1, shift);
         ed.up(Btn::Left);
         assert_eq!(ed.doc.objs.len(), 1);
-        let p = ed.doc.objs[0].borrow().p.clone();
-        p
+        ed.doc.objs[0].borrow().p.clone()
     }
 
     #[test]
