@@ -45,6 +45,7 @@ impl PaintApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // Ctrl + 0 et compagnie ne doivent pas zoomer l'interface
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        crate::ui::theme::install(&cc.egui_ctx);
         let prefs = Prefs::load();
         let mut ed = Editor::new();
         ed.smooth = prefs.smooth;

@@ -1,6 +1,6 @@
 //! Fenêtres de dialogue : modifications non enregistrées, erreurs.
 
-use eframe::egui::{self, Align, Layout, RichText};
+use eframe::egui::{self, Align, Color32, Layout, RichText};
 
 pub enum Choice {
     Save,
@@ -13,11 +13,7 @@ pub fn unsaved(ctx: &egui::Context, name: &str) -> Option<Choice> {
     let mut choice = None;
     let resp = egui::Modal::new(egui::Id::unique("modifications")).show(ctx, |ui| {
         ui.set_width(380.0);
-        ui.label(
-            RichText::new("Enregistrer les modifications ?")
-                .strong()
-                .size(16.0),
-        );
+        ui.label(RichText::new("Enregistrer les modifications ?").heading());
         ui.add_space(6.0);
         ui.label(format!(
             "« {name} » a des modifications qui ne sont pas enregistrées."
@@ -30,7 +26,10 @@ pub fn unsaved(ctx: &egui::Context, name: &str) -> Option<Choice> {
             if ui.button("Ne pas enregistrer").clicked() {
                 choice = Some(Choice::Discard);
             }
-            let save = ui.button(RichText::new("Enregistrer").strong());
+            let accent = super::theme::accent(ui.visuals().dark_mode);
+            let save = ui.add(
+                egui::Button::new(RichText::new("Enregistrer").color(Color32::WHITE)).fill(accent),
+            );
             if save.clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 choice = Some(Choice::Save);
             }

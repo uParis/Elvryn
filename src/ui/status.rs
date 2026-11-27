@@ -9,6 +9,8 @@ pub fn show(ui: &mut Ui, ed: &Editor, bytes: usize, name: &str) {
     let pts = ed.doc.point_count();
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
+        ui.style_mut().override_text_style = Some(eframe::egui::TextStyle::Small);
+        ui.visuals_mut().override_text_color = Some(ui.visuals().weak_text_color());
         ui.label(format!("{} %", (ed.cam.z * 100.0).round()));
         ui.label(format!(
             "{n} élément{} · {} points",

@@ -3,3 +3,4 @@
 pub mod dialog;
 pub mod icons;
 pub mod status;
+pub mod theme;
