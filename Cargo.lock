@@ -740,10 +740,12 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "kurbo",
+ "raw-window-handle",
  "rfd",
  "serde",
  "serde_json",
  "tiny-skia",
+ "windows-sys 0.61.2",
  "winresource",
 ]
 
