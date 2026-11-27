@@ -1,10 +1,11 @@
 //! Vue : caméra, grille et rendu du canevas.
 
+pub mod cache;
 pub mod camera;
 pub mod grid;
 pub mod render;
 
-use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, pos2};
+use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, pos2};
 
 use crate::doc::{lum, parse_hex};
 use crate::editor::Editor;
@@ -20,6 +21,7 @@ pub fn paint(
     prefs: &Prefs,
     hover: Option<Pos2>,
     ppp: f32,
+    cache: &mut cache::StrokeCache,
 ) {
     let bg = parse_hex(&prefs.bg)
         .or_else(|| parse_hex(DEFAULT_BG))
@@ -37,19 +39,25 @@ pub fn paint(
     };
     let (w, h) = (rect.width() as f64 / cam.z, rect.height() as f64 / cam.z);
     let view = [cam.x, cam.y, cam.x + w, cam.y + h];
-    let mut shapes = Vec::new();
+    let opts = painter.ctx().tessellation_options(|o| *o);
+    cache.begin(ppp, cam.z);
+    let mut mesh = Mesh::default();
     for o in &ed.doc.objs {
         let o = o.borrow();
         let b = o.bbox();
         if b[2] < view[0] || b[0] > view[2] || b[3] < view[1] || b[1] > view[3] {
             continue;
         }
-        render::draw_obj(&mut shapes, &o, &xf);
+        cache.draw(&mut mesh, &o, &cam, rect.min, opts);
     }
+    cache.end();
+    painter.add(Shape::mesh(mesh));
+    // le trait en cours change à chaque image : inutile de le garder
     if let Some(o) = ed.drawing() {
+        let mut shapes = Vec::new();
         render::draw_obj(&mut shapes, &o.borrow(), &xf);
+        painter.extend(shapes);
     }
-    painter.extend(shapes);
 
     // la sélection : un cadre pointillé un peu plus large que les traits
     let accent = Color32::from_rgb(0x4e, 0xa1, 0xff);

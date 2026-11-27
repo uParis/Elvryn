@@ -109,22 +109,44 @@ fn flatten_quad(out: &mut Vec<Pos2>, a: Pos2, c: Pos2, b: Pos2) {
     }
 }
 
-/// Garde les points espacés d'au moins un tiers de pixel : vu de loin, les autres n'apportent rien.
+/// Vu de loin, des points serrés à moins de ce pas, en pixels, n'apportent rien.
+const MIN_GAP: f32 = 1.25;
+
+/// Allège le tracé : un point trop près du précédent gardé est sauté, sauf s'il marque
+/// un angle vif. L'écart avec le tracé complet reste de l'ordre du dixième de pixel.
 fn thin(pts: &[Pos2]) -> Vec<Pos2> {
     let mut v: Vec<Pos2> = Vec::with_capacity(pts.len());
     for (i, &p) in pts.iter().enumerate() {
-        let last = i + 1 == pts.len();
-        match v.last() {
-            Some(q) if (*q - p).length_sq() < if last { 1e-6 } else { 0.1 } => {}
-            _ => v.push(p),
+        let Some(&q) = v.last() else {
+            v.push(p);
+            continue;
+        };
+        let d = (p - q).length_sq();
+        let keep = match pts.get(i + 1) {
+            // le dernier point reste, sauf doublon exact
+            None => d > 1e-6,
+            Some(&next) => {
+                d >= MIN_GAP * MIN_GAP || (d > 1e-6 && next != p && turns(q, p, next, COS_KEEP))
+            }
+        };
+        if keep {
+            v.push(p);
         }
     }
     v
 }
 
+/// Un angle de plus de 60° se voit même sur un pixel : on garde son sommet.
+const COS_KEEP: f32 = 0.5;
+
+/// Vrai si le tracé tourne en `b` plus que l'angle dont `cos` est le cosinus.
+fn turns(a: Pos2, b: Pos2, c: Pos2, cos: f32) -> bool {
+    (b - a).normalized().dot((c - b).normalized()) < cos
+}
+
 /// Vrai si la jointure en `b` tourne assez pour qu'un onglet se voie.
 fn sharp(a: Pos2, b: Pos2, c: Pos2) -> bool {
-    (b - a).normalized().dot((c - b).normalized()) < COS_SPLIT
+    turns(a, b, c, COS_SPLIT)
 }
 
 /// Trace une ligne brisée avec bouts et jointures ronds.
@@ -175,5 +197,31 @@ pub fn stroke_closed(out: &mut Vec<Shape>, pts: &[Pos2], width: f32, color: Colo
             let open: Vec<Pos2> = (0..=n).map(|i| v[(k + i) % n]).collect();
             stroke_open(out, &open, width, color);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thinning_drops_crowded_points_but_keeps_ends_and_corners() {
+        // des points tous les 0,5 px sur une droite, puis un angle droit
+        let mut pts: Vec<Pos2> = (0..=20).map(|i| pos2(i as f32 * 0.5, 0.0)).collect();
+        pts.extend((1..=4).map(|i| pos2(10.0, i as f32 * 0.5)));
+        let v = thin(&pts);
+        assert_eq!(v.first(), Some(&pos2(0.0, 0.0)));
+        assert_eq!(v.last(), Some(&pos2(10.0, 2.0)));
+        assert!(v.contains(&pos2(10.0, 0.0)), "l'angle reste");
+        assert!(v.len() < pts.len() / 2);
+        assert!(v.windows(2).all(|w| (w[1] - w[0]).length() >= 0.5));
+    }
+
+    #[test]
+    fn spaced_points_are_all_kept() {
+        let pts: Vec<Pos2> = (0..10)
+            .map(|i| pos2(i as f32 * 2.0, (i % 2) as f32))
+            .collect();
+        assert_eq!(thin(&pts), pts);
     }
 }
