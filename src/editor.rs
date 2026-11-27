@@ -5,7 +5,7 @@
 use crate::doc::{DEFAULT_INK, Doc, Kind, ObjRef};
 use crate::history::{History, Op};
 use crate::num::to_fixed;
-use crate::tools::Tool;
+use crate::tools::{Tool, hit};
 use crate::view::camera::Camera;
 
 /// Le pinceau n'ajoute un point qu'après ce déplacement à l'écran.
@@ -23,6 +23,12 @@ pub enum Gesture {
     Pan { sx: f64, sy: f64, from: Camera },
     /// Trait en cours de tracé, pas encore dans le dessin.
     Draw(ObjRef),
+    /// Gomme : dernier point du monde touché et traits déjà effacés pendant le geste.
+    Erase {
+        lx: f64,
+        ly: f64,
+        erased: Vec<ObjRef>,
+    },
 }
 
 pub struct Editor {
@@ -112,6 +118,17 @@ impl Editor {
                 .doc
                 .mk(kind, &self.color, self.size, false, vec![wx, wy, wx, wy]);
             self.gesture = Some((btn, Gesture::Draw(o)));
+        } else if self.tool == Tool::Eraser {
+            let mut erased = Vec::new();
+            erase_at(&mut self.doc, self.size, wx, wy, &mut erased);
+            self.gesture = Some((
+                btn,
+                Gesture::Erase {
+                    lx: wx,
+                    ly: wy,
+                    erased,
+                },
+            ));
         }
     }
 
@@ -127,6 +144,19 @@ impl Editor {
             } => {
                 self.cam.x = from.x - (sx - *ax) / self.cam.z;
                 self.cam.y = from.y - (sy - *ay) / self.cam.z;
+            }
+            Gesture::Erase { lx, ly, erased } => {
+                // un geste rapide saute d'un bout à l'autre : on gomme tout le chemin parcouru,
+                // sinon la gomme passerait à travers un trait sans le voir
+                let (wx, wy) = self.cam.s2w(sx, sy);
+                let step = 2f64.max(self.size * 0.5);
+                let n = ((wx - *lx).hypot(wy - *ly) / step).ceil().max(1.0) as usize;
+                for i in 1..=n {
+                    let t = i as f64 / n as f64;
+                    let (x, y) = (*lx + (wx - *lx) * t, *ly + (wy - *ly) * t);
+                    erase_at(&mut self.doc, self.size, x, y, erased);
+                }
+                (*lx, *ly) = (wx, wy);
             }
             Gesture::Draw(o) => {
                 let (wx, wy) = self.cam.s2w(sx, sy);
@@ -178,6 +208,13 @@ impl Editor {
                 }
                 self.run(Op::Add(vec![o]));
             }
+            Gesture::Erase { erased, .. } if !erased.is_empty() => {
+                // les traits reviennent le temps d'enregistrer leur suppression
+                self.doc.objs.extend(erased.iter().cloned());
+                self.doc.sort_by_z();
+                self.run(Op::Del(erased));
+            }
+            Gesture::Erase { .. } => {}
         }
     }
 
@@ -217,6 +254,21 @@ impl Editor {
         if tool != Tool::Select {
             self.doc.sel.clear();
         }
+    }
+}
+
+/// La gomme efface les traits entiers qu'elle touche.
+fn erase_at(doc: &mut Doc, size: f64, x: f64, y: f64, erased: &mut Vec<ObjRef>) {
+    let r = 3f64.max(size * 0.75);
+    let gone: Vec<ObjRef> = doc
+        .objs
+        .iter()
+        .filter(|o| hit(&o.borrow(), x, y, r))
+        .cloned()
+        .collect();
+    if !gone.is_empty() {
+        doc.remove(&gone);
+        erased.extend(gone);
     }
 }
 
@@ -291,6 +343,59 @@ mod tests {
         let o = ed.doc.objs[0].borrow();
         assert!(!o.smooth);
         assert_eq!(o.kind, Kind::Ellipse);
+    }
+
+    /// Un trait vertical en x = 50, de y = 0 à y = 100.
+    fn with_vertical_stroke(ed: &mut Editor, x: f64) {
+        let o = ed
+            .doc
+            .mk(Kind::Brush, DEFAULT_INK, 4.0, false, vec![x, 0.0, x, 100.0]);
+        ed.run(Op::Add(vec![o]));
+    }
+
+    #[test]
+    fn a_fast_eraser_stroke_does_not_jump_over_a_line() {
+        let mut ed = Editor::new();
+        with_vertical_stroke(&mut ed, 50.0);
+        ed.set_tool(Tool::Eraser);
+        // un seul mouvement de 100 px : ni le départ ni l'arrivée ne touchent le trait
+        ed.down(0.0, 50.0, Btn::Left, false, false);
+        assert_eq!(ed.doc.objs.len(), 1);
+        ed.drag(100.0, 50.0, false);
+        assert!(ed.doc.objs.is_empty());
+        ed.up(Btn::Left);
+        assert!(ed.doc.objs.is_empty());
+    }
+
+    #[test]
+    fn undoing_the_eraser_brings_strokes_back_in_order() {
+        let mut ed = Editor::new();
+        for x in [20.0, 50.0, 80.0] {
+            with_vertical_stroke(&mut ed, x);
+        }
+        let before: Vec<u64> = ed.doc.objs.iter().map(|o| o.borrow().id).collect();
+        ed.set_tool(Tool::Eraser);
+        ed.down(0.0, 50.0, Btn::Left, false, false);
+        ed.drag(60.0, 50.0, false);
+        ed.up(Btn::Left);
+        assert_eq!(ed.doc.objs.len(), 1);
+        ed.undo();
+        let after: Vec<u64> = ed.doc.objs.iter().map(|o| o.borrow().id).collect();
+        assert_eq!(after, before);
+        ed.redo();
+        assert_eq!(ed.doc.objs.len(), 1);
+    }
+
+    #[test]
+    fn erasing_nothing_leaves_no_history() {
+        let mut ed = Editor::new();
+        with_vertical_stroke(&mut ed, 50.0);
+        ed.set_tool(Tool::Eraser);
+        ed.down(200.0, 200.0, Btn::Left, false, false);
+        ed.drag(300.0, 300.0, false);
+        ed.up(Btn::Left);
+        ed.undo(); // défait l'ajout du trait, pas un coup de gomme vide
+        assert!(ed.doc.objs.is_empty());
     }
 
     #[test]
