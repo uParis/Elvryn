@@ -2,16 +2,21 @@
 //!
 //! Elle ne change rien elle-même : elle rend la liste de ce qui a été demandé.
 
-use eframe::egui::{self, Color32, Rect, Response, Sense, Stroke, Ui, vec2};
+use eframe::egui::{self, Sense, Stroke, Ui, vec2};
 
-use super::icons::{self, Icon};
-use super::palette::{self, COLORS};
-use super::theme::{RADIUS, accent};
-use super::widgets::{custom_color, mix, slider, snap, swatch};
+use super::icons::Icon;
+use super::palette;
+use super::widgets::{custom_color, icon_button, slider, snap, swatch};
 use crate::i18n::tr;
 use crate::tools::Tool;
 
 pub enum Action {
+    /// Une couleur choisie dans la palette.
+    Color(String),
+    /// Une couleur libre, choisie dans le sélecteur.
+    Pick(String),
+    AddColor,
+    RemoveColor(String),
     New,
     Open,
     Save,
@@ -19,7 +24,6 @@ pub enum Action {
     Undo,
     Redo,
     Tool(Tool),
-    Color(String),
     Size(f64),
     Grid,
     Center,
@@ -31,6 +35,9 @@ pub enum Action {
 pub struct State<'a> {
     pub tool: Tool,
     pub color: &'a str,
+    pub palette: &'a [String],
+    /// La dernière couleur libre.
+    pub custom: Option<&'a str>,
     pub size: f64,
     pub can_undo: bool,
     pub can_redo: bool,
@@ -40,7 +47,6 @@ pub struct State<'a> {
 }
 
 const BUTTON: f32 = 28.0;
-const ICON: f32 = 16.0;
 
 pub fn icon_for(tool: Tool) -> Icon {
     match tool {
@@ -108,18 +114,42 @@ pub fn show(ui: &mut Ui, st: &State) -> Vec<Action> {
         }
         separator(ui);
 
-        // couleurs
+        // la palette, la dernière couleur libre, le sélecteur
         ui.add_space(4.0);
-        let mut preset = false;
-        for (i, hex) in COLORS.iter().enumerate() {
+        for hex in st.palette {
             let on = st.color.eq_ignore_ascii_case(hex);
-            preset |= on;
-            if swatch(ui, palette::rgb(hex), on, t.colors[i], BUTTON).clicked() {
-                out.push(Action::Color((*hex).into()));
+            let tip = format!("{}\n{}", palette::name(hex), t.remove_hint);
+            let resp = swatch(ui, palette::rgb(hex), on, &tip, BUTTON);
+            if resp.clicked() {
+                out.push(Action::Color(hex.clone()));
+            }
+            resp.context_menu(|ui| {
+                if ui.button(t.remove_from_palette).clicked() {
+                    out.push(Action::RemoveColor(hex.clone()));
+                    ui.close();
+                }
+            });
+        }
+        if let Some(c) = st.custom {
+            let on = st.color.eq_ignore_ascii_case(c);
+            if swatch(ui, palette::rgb(c), on, c, BUTTON).clicked() {
+                out.push(Action::Color(c.into()));
             }
         }
-        if let Some(c) = custom_color(ui, st.color, !preset, t.pick_color, BUTTON) {
-            out.push(Action::Color(c));
+        let picked = custom_color(
+            ui,
+            "couleur-libre",
+            st.color,
+            false,
+            t.pick_color,
+            BUTTON,
+            Some(t.add_to_palette),
+        );
+        if let Some(c) = picked.color {
+            out.push(Action::Pick(c));
+        }
+        if picked.add {
+            out.push(Action::AddColor);
         }
         ui.add_space(10.0);
 
@@ -190,48 +220,9 @@ fn btn(
     enabled: bool,
     action: Action,
 ) {
-    if icon_button(ui, icon, tip, on, enabled).clicked() {
+    if icon_button(ui, icon, tip, on, enabled, BUTTON).clicked() {
         out.push(action);
     }
-}
-
-/// Un bouton carré à icône ; il ne prend pas le focus du clavier, pour qu'Espace reste
-/// à la vue.
-fn icon_button(ui: &mut Ui, icon: Icon, tip: &str, on: bool, enabled: bool) -> Response {
-    let sense = if enabled {
-        Sense::CLICK
-    } else {
-        Sense::hover()
-    };
-    let (rect, resp) = ui.allocate_exact_size(vec2(BUTTON, BUTTON), sense);
-    let resp = resp.on_hover_text(tip);
-    if ui.is_rect_visible(rect) {
-        let v = ui.visuals();
-        let accent = accent(v.dark_mode);
-        let bg = if on {
-            accent.gamma_multiply(0.2)
-        } else if enabled && resp.hovered() {
-            v.widgets.hovered.weak_bg_fill
-        } else {
-            Color32::TRANSPARENT
-        };
-        // une couleur grise opaque : une couleur transparente ferait ressortir chaque
-        // recouvrement du tracé de l'icône
-        let fg = if !enabled {
-            mix(v.panel_fill, v.text_color(), 0.32)
-        } else if on {
-            accent
-        } else {
-            v.text_color()
-        };
-        let painter = ui.painter();
-        painter.rect_filled(rect, RADIUS, bg);
-        let icon_rect = snap(ui, Rect::from_center_size(rect.center(), vec2(ICON, ICON)));
-        let mut shapes = Vec::new();
-        icons::paint(&mut shapes, icon, icon_rect, fg);
-        painter.extend(shapes);
-    }
-    resp
 }
 
 fn separator(ui: &mut Ui) {
