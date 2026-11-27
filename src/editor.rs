@@ -91,6 +91,12 @@ impl Editor {
             return;
         }
         let (wx, wy) = self.cam.s2w(sx, sy);
+        let shape = match self.tool {
+            Tool::Rect => Some(Kind::Rect),
+            Tool::Ellipse => Some(Kind::Ellipse),
+            Tool::Line => Some(Kind::Line),
+            _ => None,
+        };
         if self.tool == Tool::Brush {
             let o = self.doc.mk(
                 Kind::Brush,
@@ -100,10 +106,16 @@ impl Editor {
                 vec![wx, wy],
             );
             self.gesture = Some((btn, Gesture::Draw(o)));
+        } else if let Some(kind) = shape {
+            // une forme : deux coins, le second suit la souris
+            let o = self
+                .doc
+                .mk(kind, &self.color, self.size, false, vec![wx, wy, wx, wy]);
+            self.gesture = Some((btn, Gesture::Draw(o)));
         }
     }
 
-    pub fn drag(&mut self, sx: f64, sy: f64, _shift: bool) {
+    pub fn drag(&mut self, sx: f64, sy: f64, shift: bool) {
         let Some((_, g)) = &mut self.gesture else {
             return;
         };
@@ -126,6 +138,17 @@ impl Editor {
                         o.p.push(to_fixed(wy, 1));
                         o.touch();
                     }
+                } else {
+                    let (mut x2, mut y2) = (wx, wy);
+                    if shift && o.kind != Kind::Line {
+                        // Maj : carré ou cercle parfait, dans le quart où va la souris
+                        let d = (wx - o.p[0]).abs().max((wy - o.p[1]).abs());
+                        x2 = o.p[0] + sign(wx - o.p[0]) * d;
+                        y2 = o.p[1] + sign(wy - o.p[1]) * d;
+                    }
+                    o.p[2] = x2;
+                    o.p[3] = y2;
+                    o.touch();
                 }
             }
         }
@@ -197,9 +220,79 @@ impl Editor {
     }
 }
 
+/// `Math.sign` : zéro reste zéro (`f64::signum` donnerait 1).
+fn sign(v: f64) -> f64 {
+    if v > 0.0 {
+        1.0
+    } else if v < 0.0 {
+        -1.0
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn drag_shape(tool: Tool, to: (f64, f64), shift: bool) -> Vec<f64> {
+        let mut ed = Editor::new();
+        ed.set_tool(tool);
+        ed.down(10.0, 10.0, Btn::Left, false, false);
+        ed.drag(to.0, to.1, shift);
+        ed.up(Btn::Left);
+        assert_eq!(ed.doc.objs.len(), 1);
+        let p = ed.doc.objs[0].borrow().p.clone();
+        p
+    }
+
+    #[test]
+    fn shapes_keep_their_two_corners() {
+        assert_eq!(
+            drag_shape(Tool::Rect, (110.04, 60.0), false),
+            vec![10.0, 10.0, 110.0, 60.0]
+        );
+        assert_eq!(
+            drag_shape(Tool::Line, (-20.0, 35.0), false),
+            vec![10.0, 10.0, -20.0, 35.0]
+        );
+    }
+
+    #[test]
+    fn shift_makes_a_square_toward_the_mouse() {
+        assert_eq!(
+            drag_shape(Tool::Rect, (110.0, 60.0), true),
+            vec![10.0, 10.0, 110.0, 110.0]
+        );
+        assert_eq!(
+            drag_shape(Tool::Ellipse, (-30.0, 30.0), true),
+            vec![10.0, 10.0, -30.0, 50.0]
+        );
+        // dans l'axe, Math.sign(0) laisse la forme plate, comme dans le navigateur
+        assert_eq!(
+            drag_shape(Tool::Rect, (10.0, 60.0), true),
+            vec![10.0, 10.0, 10.0, 60.0]
+        );
+    }
+
+    #[test]
+    fn shift_does_not_constrain_a_line() {
+        assert_eq!(
+            drag_shape(Tool::Line, (110.0, 60.0), true),
+            vec![10.0, 10.0, 110.0, 60.0]
+        );
+    }
+
+    #[test]
+    fn shapes_are_not_smoothed() {
+        let mut ed = Editor::new();
+        ed.set_tool(Tool::Ellipse);
+        ed.down(0.0, 0.0, Btn::Left, false, false);
+        ed.up(Btn::Left);
+        let o = ed.doc.objs[0].borrow();
+        assert!(!o.smooth);
+        assert_eq!(o.kind, Kind::Ellipse);
+    }
 
     #[test]
     fn brush_adds_a_point_only_past_the_step() {
