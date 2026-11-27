@@ -25,14 +25,15 @@ impl Tool {
     ];
 
     pub fn name(self) -> &'static str {
+        let t = crate::i18n::tr();
         match self {
-            Tool::Brush => "Pinceau",
-            Tool::Rect => "Rectangle",
-            Tool::Ellipse => "Cercle",
-            Tool::Line => "Ligne",
-            Tool::Eraser => "Gomme",
-            Tool::Select => "Sélection",
-            Tool::Hand => "Déplacer la vue",
+            Tool::Brush => t.brush,
+            Tool::Rect => t.rect,
+            Tool::Ellipse => t.ellipse,
+            Tool::Line => t.line,
+            Tool::Eraser => t.eraser,
+            Tool::Select => t.select,
+            Tool::Hand => t.hand,
         }
     }
 

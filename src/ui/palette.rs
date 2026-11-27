@@ -4,25 +4,25 @@ use eframe::egui::Color32;
 
 use crate::doc::parse_hex;
 
-pub const COLORS: [(&str, &str); 10] = [
-    ("#f4f4f5", "Blanc"),
-    ("#111214", "Noir"),
-    ("#e5484d", "Rouge"),
-    ("#f5a623", "Orange"),
-    ("#f5c518", "Jaune"),
-    ("#12b76a", "Vert"),
-    ("#3b82f6", "Bleu"),
-    ("#a855f7", "Violet"),
-    ("#8a5a32", "Marron, la phase"),
-    ("#7c818b", "Gris"),
+/// Les dix couleurs de la version web ; leurs noms sont dans `i18n`.
+pub const COLORS: [&str; 10] = [
+    "#f4f4f5", "#111214", "#e5484d", "#f5a623", "#f5c518", "#12b76a", "#3b82f6", "#a855f7",
+    "#8a5a32", "#7c818b",
 ];
 
-pub const BACKGROUNDS: [(&str, &str); 4] = [
-    ("#202124", "Ardoise"),
-    ("#ffffff", "Blanc"),
-    ("#f6f1e4", "Papier"),
-    ("#13263b", "Plan bleu"),
-];
+/// Ardoise, Blanc, Papier, Plan bleu.
+pub const BACKGROUNDS: [&str; 4] = ["#202124", "#ffffff", "#f6f1e4", "#13263b"];
+
+/// Le nom d'une couleur de la liste, sinon son code.
+pub fn name(hex: &str) -> String {
+    COLORS
+        .iter()
+        .position(|c| c.eq_ignore_ascii_case(hex))
+        .map_or_else(
+            || hex.to_owned(),
+            |i| crate::i18n::tr().colors[i].to_owned(),
+        )
+}
 
 /// Encre claire et encre sombre, quand la couleur se perd dans le fond.
 pub const LIGHT_INK: &str = "#f4f4f5";
@@ -62,7 +62,7 @@ mod tests {
 
     #[test]
     fn colors_round_trip_through_hex() {
-        for (h, _) in COLORS.iter().chain(BACKGROUNDS.iter()) {
+        for h in COLORS.iter().chain(BACKGROUNDS.iter()) {
             assert_eq!(hex(rgb(h)), *h);
         }
     }

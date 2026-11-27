@@ -36,7 +36,7 @@ pub struct NotASketch;
 
 impl fmt::Display for NotASketch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Ce fichier n’est pas un croquis.")
+        f.write_str(crate::i18n::tr().not_a_sketch)
     }
 }
 

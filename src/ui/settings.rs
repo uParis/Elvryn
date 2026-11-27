@@ -1,62 +1,61 @@
-//! Le panneau des réglages, volontairement court : lissage, grille, fond, raccourcis.
+//! Le panneau des réglages : langue, thème, lissage, fond, raccourcis.
 
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Stroke, Ui, vec2};
 
 use super::palette::{self, BACKGROUNDS};
 use super::theme::{RADIUS, accent};
 use super::widgets::{custom_color, swatch};
-use crate::prefs::Prefs;
+use crate::i18n::{Lang, tr};
+use crate::prefs::{Prefs, ThemeChoice};
 
 pub enum Change {
+    Lang(Lang),
+    Theme(ThemeChoice),
     Smooth(bool),
     Bg(String),
 }
 
-const SHORTCUTS: [(&str, &str); 18] = [
-    ("B", "Pinceau"),
-    ("R", "Rectangle"),
-    ("C", "Cercle"),
-    ("L", "Ligne"),
-    ("E", "Gomme"),
-    ("S", "Sélection"),
-    ("Espace", "Déplacer la vue"),
-    ("Molette", "Zoom"),
-    ("Maj", "Carré, cercle parfait"),
-    ("Suppr", "Supprimer"),
-    ("Ctrl + A", "Tout sélectionner"),
-    ("Échap", "Désélectionner"),
-    ("Ctrl + Z", "Annuler"),
-    ("Ctrl + Y", "Rétablir"),
-    ("G", "Grille"),
-    ("0", "Recentrer"),
-    ("F", "Plein écran"),
-    ("Ctrl + S", "Enregistrer"),
-];
-
 pub fn show(ui: &mut Ui, prefs: &Prefs) -> Vec<Change> {
+    let t = tr();
     let mut out = Vec::new();
-    ui.set_width(300.0);
-    ui.label(RichText::new("Réglages").heading());
+    ui.set_width(310.0);
+    ui.label(RichText::new(t.settings).heading());
     ui.add_space(4.0);
 
-    row(ui, "Lisser le trait", |ui| {
-        if let Some(v) = switch(ui, prefs.smooth, "Lisser le trait") {
+    row(ui, t.language, |ui| {
+        for lang in Lang::ALL.iter().rev() {
+            if choice(ui, prefs.lang == *lang, lang.native()) {
+                out.push(Change::Lang(*lang));
+            }
+        }
+    });
+    row(ui, t.theme, |ui| {
+        let themes = [
+            (ThemeChoice::Dark, t.theme_dark),
+            (ThemeChoice::Light, t.theme_light),
+            (ThemeChoice::System, t.theme_system),
+        ];
+        for (theme, label) in themes {
+            if choice(ui, prefs.theme == theme, label) {
+                out.push(Change::Theme(theme));
+            }
+        }
+    });
+    row(ui, t.smooth, |ui| {
+        if let Some(v) = switch(ui, prefs.smooth, t.smooth) {
             out.push(Change::Smooth(v));
         }
     });
-    row(ui, "Fond", |ui| {
+    row(ui, t.background, |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         // de droite à gauche : la couleur libre en dernier à droite
-        let mut preset = false;
-        for (hex, _) in BACKGROUNDS {
-            preset |= prefs.bg.eq_ignore_ascii_case(hex);
-        }
-        if let Some(c) = custom_color(ui, &prefs.bg, !preset, "Autre fond", 24.0) {
+        let preset = BACKGROUNDS.iter().any(|h| prefs.bg.eq_ignore_ascii_case(h));
+        if let Some(c) = custom_color(ui, &prefs.bg, !preset, t.other_background, 24.0) {
             out.push(Change::Bg(c));
         }
-        for (hex, name) in BACKGROUNDS.iter().rev() {
+        for (i, hex) in BACKGROUNDS.iter().enumerate().rev() {
             let on = prefs.bg.eq_ignore_ascii_case(hex);
-            if swatch(ui, palette::rgb(hex), on, name, 24.0).clicked() {
+            if swatch(ui, palette::rgb(hex), on, t.backgrounds[i], 24.0).clicked() {
                 out.push(Change::Bg((*hex).into()));
             }
         }
@@ -64,12 +63,34 @@ pub fn show(ui: &mut Ui, prefs: &Prefs) -> Vec<Change> {
 
     ui.add_space(4.0);
     ui.separator();
+    ui.label(RichText::new(t.shortcuts).small().weak());
     ui.add_space(2.0);
+    let ctrl = |k: &str| format!("Ctrl + {k}");
+    let keys: [(String, &str); 18] = [
+        ("B".into(), t.brush),
+        ("R".into(), t.rect),
+        ("C".into(), t.ellipse),
+        ("L".into(), t.line),
+        ("E".into(), t.eraser),
+        ("S".into(), t.select),
+        (t.key_space.into(), t.hand),
+        (t.key_wheel.into(), t.zoom),
+        (t.key_shift.into(), t.perfect_shape),
+        (t.key_delete.into(), t.delete),
+        (ctrl("A"), t.select_all),
+        (t.key_escape.into(), t.deselect),
+        (ctrl("Z"), t.undo),
+        (ctrl("Y"), t.redo),
+        ("G".into(), t.grid),
+        ("0".into(), t.center),
+        ("F".into(), t.fullscreen),
+        (ctrl("S"), t.save),
+    ];
     egui::Grid::new("raccourcis")
         .num_columns(4)
         .spacing(vec2(8.0, 6.0))
         .show(ui, |ui| {
-            for pair in SHORTCUTS.chunks(2) {
+            for pair in keys.chunks(2) {
                 for (k, what) in pair {
                     kbd(ui, k);
                     ui.label(RichText::new(*what).small());
@@ -81,12 +102,17 @@ pub fn show(ui: &mut Ui, prefs: &Prefs) -> Vec<Change> {
 }
 
 /// Un intitulé à gauche, son réglage à droite.
-fn row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
+pub fn row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         ui.set_min_height(28.0);
         ui.label(label);
         ui.with_layout(Layout::right_to_left(Align::Center), add);
     });
+}
+
+/// Une option d'un choix exclusif ; vrai quand on la choisit.
+fn choice(ui: &mut Ui, on: bool, label: &str) -> bool {
+    ui.selectable_label(on, label).clicked() && !on
 }
 
 /// Un interrupteur ; rend la nouvelle valeur quand on le bascule.
