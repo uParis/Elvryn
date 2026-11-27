@@ -58,6 +58,17 @@ Le sélecteur propose d'ajouter la couleur à la palette ; un clic droit sur une
 Dans les réglages (l'engrenage), on crée, renomme, supprime et choisit ses palettes. La palette
 « Classique » reprend les dix couleurs de la version web.
 
+## La fenêtre
+
+La barre de titre est dessinée par l'application, à la manière de macOS : fermer (rouge), réduire (jaune),
+agrandir ou restaurer (vert), avec leurs symboles au survol. On déplace la fenêtre par la barre, on
+l'agrandit d'un double-clic, on la redimensionne par ses bords et ses angles. Ces gestes passent par
+Windows lui-même : l'aimantation (Snap) contre les bords de l'écran et Win + flèches fonctionnent.
+La bordure et la rangée de cadre que Windows 11 garde autour d'une fenêtre sans décorations sont retirées
+(`src/ui/window_frame.rs`) ; restent l'ombre et les coins arrondis.
+
+Le rendu passe par OpenGL (eframe / glow), accéléré par la carte graphique.
+
 ## Réglages
 
 Langue (français ou anglais), thème (celui de Windows, clair ou sombre), lissage du trait, couleur du fond,
