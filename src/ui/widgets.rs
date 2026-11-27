@@ -22,12 +22,13 @@ pub fn snap(ui: &Ui, r: Rect) -> Rect {
 fn swatch_frame(ui: &Ui, rect: Rect, on: bool, hovered: bool) {
     let v = ui.visuals();
     let p = ui.painter();
-    p.rect_stroke(
-        rect,
-        RADIUS,
-        Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color),
-        StrokeKind::Inside,
-    );
+    // un contour assez marqué pour qu'une pastille claire se voie sur un fond clair
+    let edge = if v.dark_mode {
+        Color32::from_white_alpha(40)
+    } else {
+        Color32::from_black_alpha(45)
+    };
+    p.rect_stroke(rect, RADIUS, Stroke::new(1.0, edge), StrokeKind::Inside);
     if on {
         p.rect_stroke(
             rect.expand(3.0),
