@@ -9,7 +9,6 @@ use crate::prefs::Prefs;
 
 pub enum Change {
     Smooth(bool),
-    Grid(bool),
     Bg(String),
 }
 
@@ -43,11 +42,6 @@ pub fn show(ui: &mut Ui, prefs: &Prefs) -> Vec<Change> {
     row(ui, "Lisser le trait", |ui| {
         if let Some(v) = switch(ui, prefs.smooth, "Lisser le trait") {
             out.push(Change::Smooth(v));
-        }
-    });
-    row(ui, "Grille", |ui| {
-        if let Some(v) = switch(ui, prefs.grid, "Grille") {
-            out.push(Change::Grid(v));
         }
     });
     row(ui, "Fond", |ui| {
