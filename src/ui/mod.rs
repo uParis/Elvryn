@@ -1,5 +1,6 @@
 //! Interface autour du canevas : barre d'état et fenêtres de dialogue.
 
+pub mod app_icon;
 pub mod dialog;
 pub mod icons;
 pub mod palette;

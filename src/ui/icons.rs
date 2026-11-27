@@ -212,72 +212,10 @@ pub fn paint(out: &mut Vec<Shape>, icon: Icon, rect: Rect, color: Color32) {
     }
 }
 
-/// L'icône de la fenêtre et de la barre des tâches, calculée au lancement : un pinceau clair
-/// sur un carré ardoise.
+/// L'icône de la fenêtre et de la barre des tâches, dessinée au lancement.
 pub fn app_icon(size: u32) -> IconData {
-    use tiny_skia::{FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
-    let Some(mut pm) = Pixmap::new(size, size) else {
-        return IconData::default();
-    };
-    let z = size as f32;
-    let mut paint = Paint {
-        anti_alias: true,
-        ..Paint::default()
-    };
-    // le fond : un carré aux coins arrondis
-    let r = z * 0.2;
-    let mut pb = PathBuilder::new();
-    pb.move_to(r, 0.0);
-    pb.line_to(z - r, 0.0);
-    pb.quad_to(z, 0.0, z, r);
-    pb.line_to(z, z - r);
-    pb.quad_to(z, z, z - r, z);
-    pb.line_to(r, z);
-    pb.quad_to(0.0, z, 0.0, z - r);
-    pb.line_to(0.0, r);
-    pb.quad_to(0.0, 0.0, r, 0.0);
-    pb.close();
-    if let Some(bg) = pb.finish() {
-        paint.set_color_rgba8(0x20, 0x21, 0x24, 255);
-        pm.fill_path(&bg, &paint, FillRule::Winding, Transform::identity(), None);
-    }
-    // le pinceau, dans un carré intérieur avec une marge de 18 %
-    let m = z * 0.18;
-    let s = (z - 2.0 * m) / 24.0;
-    let mut pb = PathBuilder::new();
-    for o in outlines(Icon::Brush) {
-        let at = |p: &[f32; 2]| (m + p[0] * s, m + p[1] * s);
-        let (x, y) = at(&o.pts[0]);
-        pb.move_to(x, y);
-        for p in &o.pts[1..] {
-            let (x, y) = at(p);
-            pb.line_to(x, y);
-        }
-        if o.closed {
-            pb.close();
-        }
-    }
-    if let Some(path) = pb.finish() {
-        paint.set_color_rgba8(0xf4, 0xf4, 0xf5, 255);
-        let stroke = Stroke {
-            width: 2.0 * s,
-            line_cap: LineCap::Round,
-            line_join: LineJoin::Round,
-            ..Stroke::default()
-        };
-        pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
-    }
-    // tiny-skia garde des couleurs prémultipliées ; la fenêtre attend des couleurs droites
-    let rgba = pm
-        .pixels()
-        .iter()
-        .flat_map(|c| {
-            let c = c.demultiply();
-            [c.red(), c.green(), c.blue(), c.alpha()]
-        })
-        .collect();
     IconData {
-        rgba,
+        rgba: super::app_icon::rgba(size),
         width: size,
         height: size,
     }
