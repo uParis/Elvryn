@@ -18,6 +18,10 @@ cargo test
 
 | Touche | Action |
 | --- | --- |
+| Ctrl + N | Nouveau croquis |
+| Ctrl + O | Ouvrir |
+| Ctrl + S | Enregistrer |
+| Ctrl + Maj + S | Enregistrer sous |
 | B | Pinceau |
 | R, C, L | Rectangle, cercle, ligne |
 | Maj | Carré, cercle parfait |
@@ -34,5 +38,19 @@ cargo test
 | G | Grille |
 | 0 | Recentrer la vue sur le dessin |
 | F | Plein écran |
+
+Un fichier `.dessin` peut aussi être passé en argument (`paint.exe croquis.dessin`), ce que fait « Ouvrir avec » de Windows.
+
+## Le format `.dessin`
+
+Le JSON de la version web, écrit à l'octet près comme elle l'écrit :
+
+```json
+{"v":1,"bg":"#202124","cam":{"x":0,"y":0,"z":1},"o":[{"t":"b","c":"#f4f4f5","s":4,"sm":1,"p":[10.5,20,11.2,21.4]}]}
+```
+
+`t` vaut `b` (pinceau), `l` (ligne), `r` (rectangle) ou `e` (ellipse) ; `p` donne les coordonnées du monde à plat ;
+`sm` vaut `1` quand le trait est lissé. Les fichiers de `tests/fixtures` sont produits par le code de la version web
+(`node tests/fixtures/generer.mjs`) et les tests vérifient qu'ils se relisent et se réécrivent à l'identique.
 
 Les réglages sont gardés dans `%APPDATA%\paint-rs\reglages.json`.

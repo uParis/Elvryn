@@ -1,19 +1,42 @@
-//! L'application : la fenêtre, le clavier, la souris et la barre d'état.
+//! L'application : la fenêtre, le clavier, la souris, les fichiers.
 
-use eframe::egui::{self, CursorIcon, Event, Key, MouseWheelUnit, PointerButton, Pos2, Sense, Ui};
+use std::path::PathBuf;
 
+use eframe::egui::{
+    self, CursorIcon, Event, Key, MouseWheelUnit, PointerButton, Pos2, Sense, Ui, ViewportCommand,
+};
+
+use crate::doc::format::{self, Sketch};
 use crate::editor::{Btn, Editor};
+use crate::files::{self, File};
 use crate::prefs::Prefs;
 use crate::tools::Tool;
+use crate::ui::{dialog, status};
 use crate::view;
+use crate::view::camera::Camera;
 
 /// Un cran de molette, en pixels comme le navigateur le compte.
 const WHEEL_LINE: f64 = 100.0;
+
+/// Ce qui attend une réponse à « Enregistrer les modifications ? ».
+#[derive(Clone)]
+enum Pending {
+    New,
+    Open(Option<PathBuf>),
+    Quit,
+}
 
 pub struct PaintApp {
     ed: Editor,
     prefs: Prefs,
     hover: Option<Pos2>,
+    file: File,
+    pending: Option<Pending>,
+    error: Option<String>,
+    quitting: bool,
+    title: String,
+    /// Poids du fichier, recalculé quand le dessin ou le fond change.
+    weight: (u64, String, usize),
 }
 
 impl PaintApp {
@@ -23,15 +46,116 @@ impl PaintApp {
         let prefs = Prefs::load();
         let mut ed = Editor::new();
         ed.smooth = prefs.smooth;
-        Self {
+        let mut app = Self {
             ed,
             prefs,
             hover: None,
+            file: File::default(),
+            pending: None,
+            error: None,
+            quitting: false,
+            title: String::new(),
+            weight: (u64::MAX, String::new(), 0),
+        };
+        // « Ouvrir avec » et le double-clic passent le fichier en argument
+        if let Some(path) = std::env::args_os().nth(1) {
+            app.open_path(PathBuf::from(path));
+        }
+        app
+    }
+
+    fn modified(&self) -> bool {
+        self.file.modified(self.ed.rev)
+    }
+
+    /// Lance une action qui remplace le dessin, après avoir demandé s'il faut l'enregistrer.
+    fn request(&mut self, ctx: &egui::Context, action: Pending) {
+        self.ed.finish();
+        if self.modified() {
+            self.pending = Some(action);
+        } else {
+            self.perform(ctx, action);
         }
     }
 
+    fn perform(&mut self, ctx: &egui::Context, action: Pending) {
+        match action {
+            Pending::New => {
+                self.ed.load(Sketch {
+                    items: Vec::new(),
+                    cam: Some(Camera::default()),
+                });
+                self.file = File::blank(self.ed.rev);
+            }
+            Pending::Open(path) => {
+                if let Some(path) = path.or_else(files::pick_open) {
+                    self.open_path(path);
+                }
+            }
+            Pending::Quit => {
+                self.quitting = true;
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+    }
+
+    fn open_path(&mut self, path: PathBuf) {
+        match files::read(&path) {
+            Ok(sketch) => {
+                self.ed.load(sketch);
+                self.file = File::opened(path, self.ed.rev);
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// Ctrl + S : enregistre là où le croquis a été ouvert, sinon demande où.
+    fn save(&mut self) -> bool {
+        match self.file.path.clone() {
+            Some(path) => self.write_to(path),
+            None => self.save_as(),
+        }
+    }
+
+    fn save_as(&mut self) -> bool {
+        self.ed.finish();
+        let name = match &self.file.path {
+            Some(p) => files::display(p),
+            None => format!("Croquis.{}", files::EXT),
+        };
+        match files::pick_save(self.file.path.as_deref(), &name) {
+            Some(path) => self.write_to(path),
+            None => false,
+        }
+    }
+
+    fn write_to(&mut self, path: PathBuf) -> bool {
+        let text = format::write(&self.ed.doc.objs, &self.ed.cam, &self.prefs.bg);
+        match files::write(&path, &text) {
+            Ok(()) => {
+                self.file.saved_at(path, self.ed.rev);
+                true
+            }
+            Err(e) => {
+                self.error = Some(format!(
+                    "Impossible d’enregistrer « {} » : {e}",
+                    files::display(&path)
+                ));
+                false
+            }
+        }
+    }
+
+    fn bytes(&mut self) -> usize {
+        if self.weight.0 != self.ed.rev || self.weight.1 != self.prefs.bg {
+            let n = format::write(&self.ed.doc.objs, &self.ed.cam, &self.prefs.bg).len();
+            self.weight = (self.ed.rev, self.prefs.bg.clone(), n);
+        }
+        self.weight.2
+    }
+
     fn keys(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() {
+        if ctx.egui_wants_keyboard_input() || self.pending.is_some() || self.error.is_some() {
             return;
         }
         let events = ctx.input(|i| i.events.clone());
@@ -52,6 +176,14 @@ impl PaintApp {
                     Key::Z => self.ed.undo(),
                     Key::Y => self.ed.redo(),
                     Key::A => self.ed.select_all(),
+                    Key::S if modifiers.shift => {
+                        self.save_as();
+                    }
+                    Key::S => {
+                        self.save();
+                    }
+                    Key::O => self.request(ctx, Pending::Open(None)),
+                    Key::N => self.request(ctx, Pending::New),
                     _ => {}
                 }
                 continue;
@@ -73,7 +205,7 @@ impl PaintApp {
                 }
                 Key::F => {
                     let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!full));
                 }
                 Key::Escape => self.ed.doc.sel.clear(),
                 Key::Delete | Key::Backspace => {
@@ -86,19 +218,42 @@ impl PaintApp {
         }
     }
 
-    fn status(&self, ui: &mut Ui) {
-        let n = self.ed.doc.objs.len();
-        let pts = self.ed.doc.point_count();
-        ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 18.0;
-            ui.label(format!("{} %", (self.ed.cam.z * 100.0).round()));
-            ui.label(format!(
-                "{n} élément{} · {} points",
-                if n > 1 { "s" } else { "" },
-                thousands(pts)
-            ));
-            ui.label("Nouveau croquis");
-        });
+    /// Fenêtres de dialogue, fermeture de la fenêtre et titre.
+    fn window(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.modified() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.request(ctx, Pending::Quit);
+        }
+        if let Some(action) = self.pending.clone() {
+            match dialog::unsaved(ctx, &self.file.name()) {
+                Some(dialog::Choice::Save) => {
+                    self.pending = None;
+                    if self.save() {
+                        self.perform(ctx, action);
+                    }
+                }
+                Some(dialog::Choice::Discard) => {
+                    self.pending = None;
+                    self.perform(ctx, action);
+                }
+                Some(dialog::Choice::Cancel) => self.pending = None,
+                None => {}
+            }
+        }
+        if let Some(text) = &self.error
+            && dialog::error(ctx, text)
+        {
+            self.error = None;
+        }
+        let title = format!(
+            "{}{} — Paint",
+            if self.modified() { "*" } else { "" },
+            self.file.name()
+        );
+        if title != self.title {
+            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
     }
 
     fn canvas(&mut self, ui: &mut Ui) {
@@ -194,27 +349,17 @@ fn btn(b: PointerButton) -> Option<Btn> {
     }
 }
 
-/// 12345 → « 12 345 », avec une espace insécable.
-fn thousands(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push('\u{a0}');
-        }
-        out.push(c);
-    }
-    out
-}
-
 impl eframe::App for PaintApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        self.keys(ui.ctx());
+        let ctx = ui.ctx().clone();
+        self.keys(&ctx);
+        let (bytes, name) = (self.bytes(), self.file.name());
         egui::Panel::bottom("etat")
             .exact_size(26.0)
-            .show(ui, |ui| self.status(ui));
+            .show(ui, |ui| status::show(ui, &self.ed, bytes, &name));
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.canvas(ui));
+        self.window(&ctx);
     }
 }

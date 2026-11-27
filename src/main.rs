@@ -3,10 +3,12 @@
 mod app;
 mod doc;
 mod editor;
+mod files;
 mod history;
 mod num;
 mod prefs;
 mod tools;
+mod ui;
 mod view;
 
 use eframe::egui;
