@@ -2,14 +2,12 @@
 //!
 //! Elle ne change rien elle-même : elle rend la liste de ce qui a été demandé.
 
-use eframe::egui::{
-    self, Color32, Mesh, Popup, PopupCloseBehavior, Rect, Response, Sense, Stroke, StrokeKind, Ui,
-    pos2, vec2,
-};
+use eframe::egui::{self, Color32, Rect, Response, Sense, Stroke, Ui, vec2};
 
 use super::icons::{self, Icon};
 use super::palette::{self, COLORS};
 use super::theme::{RADIUS, accent};
+use super::widgets::{custom_color, snap, swatch};
 use crate::tools::Tool;
 
 pub enum Action {
@@ -42,7 +40,6 @@ pub struct State<'a> {
 
 const BUTTON: f32 = 30.0;
 const ICON: f32 = 18.0;
-const SWATCH: f32 = 18.0;
 
 pub fn icon_for(tool: Tool) -> Icon {
     match tool {
@@ -136,11 +133,11 @@ pub fn show(ui: &mut Ui, st: &State) -> Vec<Action> {
         for (hex, name) in COLORS {
             let on = st.color.eq_ignore_ascii_case(hex);
             preset |= on;
-            if swatch(ui, palette::rgb(hex), on, name).clicked() {
+            if swatch(ui, palette::rgb(hex), on, name, BUTTON).clicked() {
                 out.push(Action::Color(hex.into()));
             }
         }
-        if let Some(c) = custom_color(ui, st.color, !preset) {
+        if let Some(c) = custom_color(ui, st.color, !preset, "Autre couleur", BUTTON) {
             out.push(Action::Color(c));
         }
         ui.add_space(10.0);
@@ -223,12 +220,6 @@ fn btn(
     }
 }
 
-fn snap(ui: &Ui, r: Rect) -> Rect {
-    let ppp = ui.ctx().pixels_per_point();
-    let s = |v: f32| (v * ppp).round() / ppp;
-    Rect::from_min_max(pos2(s(r.min.x), s(r.min.y)), pos2(s(r.max.x), s(r.max.y)))
-}
-
 /// Un bouton carré à icône ; il ne prend pas le focus du clavier, pour qu'Espace reste
 /// à la vue.
 fn icon_button(ui: &mut Ui, icon: Icon, tip: &str, on: bool, enabled: bool) -> Response {
@@ -275,97 +266,4 @@ fn separator(ui: &mut Ui) {
         rect.center().y - 10.0..=rect.center().y + 10.0,
         Stroke::new(1.0, color),
     );
-}
-
-fn swatch_frame(ui: &Ui, rect: Rect, on: bool, hovered: bool) {
-    let v = ui.visuals();
-    let p = ui.painter();
-    p.rect_stroke(
-        rect,
-        RADIUS,
-        Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color),
-        StrokeKind::Inside,
-    );
-    if on {
-        p.rect_stroke(
-            rect.expand(3.0),
-            RADIUS + 2,
-            Stroke::new(2.0, accent(v.dark_mode)),
-            StrokeKind::Inside,
-        );
-    } else if hovered {
-        p.rect_stroke(
-            rect.expand(3.0),
-            RADIUS + 2,
-            Stroke::new(1.0, v.weak_text_color()),
-            StrokeKind::Inside,
-        );
-    }
-}
-
-fn swatch(ui: &mut Ui, color: Color32, on: bool, name: &str) -> Response {
-    let (cell, resp) = ui.allocate_exact_size(vec2(SWATCH + 4.0, BUTTON), Sense::CLICK);
-    let resp = resp.on_hover_text(name);
-    let rect = snap(
-        ui,
-        Rect::from_center_size(cell.center(), vec2(SWATCH, SWATCH)),
-    );
-    ui.painter().rect_filled(rect, RADIUS, color);
-    swatch_frame(ui, rect, on, resp.hovered());
-    resp
-}
-
-/// La couleur libre : un dégradé de teintes, ou la couleur choisie quand ce n'en est pas
-/// une de la liste ; un clic ouvre le sélecteur.
-fn custom_color(ui: &mut Ui, current: &str, on: bool) -> Option<String> {
-    let (cell, resp) = ui.allocate_exact_size(vec2(SWATCH + 4.0, BUTTON), Sense::CLICK);
-    let resp = resp.on_hover_text("Autre couleur");
-    let rect = snap(
-        ui,
-        Rect::from_center_size(cell.center(), vec2(SWATCH, SWATCH)),
-    );
-    if on {
-        ui.painter()
-            .rect_filled(rect, RADIUS, palette::rgb(current));
-    } else {
-        ui.painter().add(hue_strip(rect.shrink(2.0)));
-    }
-    swatch_frame(ui, rect, on, resp.hovered());
-    let mut picked = None;
-    Popup::from_toggle_button_response(&resp)
-        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
-            if let Some(c) =
-                super::picker::show(ui, resp.id.with("nuancier"), palette::rgb(current))
-            {
-                picked = Some(palette::hex(c));
-            }
-        });
-    picked
-}
-
-/// Un dégradé horizontal de toutes les teintes.
-fn hue_strip(rect: Rect) -> Mesh {
-    let hues = [
-        Color32::from_rgb(255, 0, 0),
-        Color32::from_rgb(255, 255, 0),
-        Color32::from_rgb(0, 255, 0),
-        Color32::from_rgb(0, 255, 255),
-        Color32::from_rgb(0, 0, 255),
-        Color32::from_rgb(255, 0, 255),
-        Color32::from_rgb(255, 0, 0),
-    ];
-    let mut mesh = Mesh::default();
-    let n = hues.len() - 1;
-    for (i, &c) in hues.iter().enumerate() {
-        let x = rect.min.x + rect.width() * i as f32 / n as f32;
-        mesh.colored_vertex(pos2(x, rect.min.y), c);
-        mesh.colored_vertex(pos2(x, rect.max.y), c);
-        if i > 0 {
-            let b = (2 * i) as u32;
-            mesh.add_triangle(b - 2, b - 1, b);
-            mesh.add_triangle(b - 1, b, b + 1);
-        }
-    }
-    mesh
 }

@@ -7,3 +7,4 @@ pub mod picker;
 pub mod status;
 pub mod theme;
 pub mod toolbar;
+pub mod widgets;
