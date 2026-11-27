@@ -48,6 +48,20 @@ pub struct State<'a> {
 
 const BUTTON: f32 = 28.0;
 
+/// Le nom d'un outil dans la langue choisie.
+pub fn tool_name(tool: Tool) -> &'static str {
+    let t = tr();
+    match tool {
+        Tool::Brush => t.brush,
+        Tool::Rect => t.rect,
+        Tool::Ellipse => t.ellipse,
+        Tool::Line => t.line,
+        Tool::Eraser => t.eraser,
+        Tool::Select => t.select,
+        Tool::Hand => t.hand,
+    }
+}
+
 pub fn icon_for(tool: Tool) -> Icon {
     match tool {
         Tool::Brush => Icon::Brush,
@@ -101,7 +115,7 @@ pub fn show(ui: &mut Ui, st: &State) -> Vec<Action> {
         );
         separator(ui);
         for tool in Tool::ALL {
-            let tip = t.tip(tool.name(), &tool.key().to_string());
+            let tip = t.tip(tool_name(tool), &tool.key().to_string());
             btn(
                 ui,
                 &mut out,

@@ -7,8 +7,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use eframe::egui::Color32;
-
 /// Couleur par défaut d'un trait, et de repli quand un fichier en porte une illisible.
 pub const DEFAULT_INK: &str = "#f4f4f5";
 
@@ -49,7 +47,7 @@ pub struct Obj {
     pub z: i64,
     pub kind: Kind,
     color: String,
-    rgb: Color32,
+    rgb: Rgb,
     pub size: f64,
     pub smooth: bool,
     /// Coordonnées du monde à plat : x, y, x, y…
@@ -67,7 +65,7 @@ impl Obj {
         &self.color
     }
 
-    pub fn rgb(&self) -> Color32 {
+    pub fn rgb(&self) -> Rgb {
         self.rgb
     }
 
@@ -150,7 +148,7 @@ impl Doc {
     pub fn mk(&mut self, kind: Kind, color: &str, size: f64, smooth: bool, p: Vec<f64>) -> ObjRef {
         let id = self.next_id;
         self.next_id += 1;
-        let rgb = parse_hex(color).unwrap_or(Color32::WHITE);
+        let rgb = parse_hex(color).unwrap_or(Rgb::WHITE);
         Rc::new(RefCell::new(Obj {
             id,
             z: self.z_idx(),
@@ -209,20 +207,41 @@ pub fn union(boxes: impl Iterator<Item = [f64; 4]>) -> Option<[f64; 4]> {
     })
 }
 
+/// Une couleur opaque.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rgb {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+impl Rgb {
+    pub const WHITE: Rgb = Rgb::new(255, 255, 255);
+
+    pub const fn new(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b }
+    }
+
+    /// `#rrggbb` en minuscules.
+    pub fn to_hex(self) -> String {
+        format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
+    }
+}
+
 /// `#rrggbb`, majuscules ou minuscules, comme la version web l'accepte.
-pub fn parse_hex(s: &str) -> Option<Color32> {
+pub fn parse_hex(s: &str) -> Option<Rgb> {
     let b = s.as_bytes();
     if b.len() != 7 || b[0] != b'#' || !b[1..].iter().all(u8::is_ascii_hexdigit) {
         return None;
     }
     let n = u32::from_str_radix(&s[1..], 16).ok()?;
-    Some(Color32::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8))
+    Some(Rgb::new((n >> 16) as u8, (n >> 8) as u8, n as u8))
 }
 
 /// Luminance perçue entre 0 et 1.
 pub fn lum(s: &str) -> f64 {
-    let c = parse_hex(s).unwrap_or(Color32::WHITE);
-    (0.299 * c.r() as f64 + 0.587 * c.g() as f64 + 0.114 * c.b() as f64) / 255.0
+    let c = parse_hex(s).unwrap_or(Rgb::WHITE);
+    (0.299 * c.r as f64 + 0.587 * c.g as f64 + 0.114 * c.b as f64) / 255.0
 }
 
 #[cfg(test)]
@@ -231,10 +250,7 @@ mod tests {
 
     #[test]
     fn hex_colors_are_validated() {
-        assert_eq!(
-            parse_hex("#E5484D"),
-            Some(Color32::from_rgb(0xe5, 0x48, 0x4d))
-        );
+        assert_eq!(parse_hex("#E5484D"), Some(Rgb::new(0xe5, 0x48, 0x4d)));
         assert_eq!(parse_hex("#fff"), None);
         assert_eq!(parse_hex("e5484d0"), None);
         assert_eq!(parse_hex("#e5484g"), None);

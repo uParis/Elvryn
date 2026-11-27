@@ -107,7 +107,7 @@ pub fn show(ui: &mut Ui, id: Id, current: Color32) -> Option<Color32> {
         if edit.changed()
             && let Some(c) = crate::doc::parse_hex(st.text.trim())
         {
-            let h = Hsva::from_srgb([c.r(), c.g(), c.b()]);
+            let h = Hsva::from_srgb([c.r, c.g, c.b]);
             st.hsv = [h.h, h.s, h.v];
             changed = true;
         }

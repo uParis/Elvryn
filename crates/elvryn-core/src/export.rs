@@ -19,7 +19,7 @@ pub fn render(objs: &[ObjRef], bg: &str) -> Option<Pixmap> {
     let size = |v: f64| ((v * k).round() as u32).max(1);
     let mut pixmap = Pixmap::new(size(w), size(h))?;
     let bg = parse_hex(bg).unwrap_or_default();
-    pixmap.fill(Color::from_rgba8(bg.r(), bg.g(), bg.b(), 255));
+    pixmap.fill(Color::from_rgba8(bg.r, bg.g, bg.b, 255));
     let tf = Transform::from_row(
         k as f32,
         0.0,
@@ -38,7 +38,7 @@ pub fn render(objs: &[ObjRef], bg: &str) -> Option<Pixmap> {
 fn draw(pixmap: &mut Pixmap, o: &Obj, tf: Transform) {
     let c = o.rgb();
     let mut paint = Paint::default();
-    paint.set_color_rgba8(c.r(), c.g(), c.b(), 255);
+    paint.set_color_rgba8(c.r, c.g, c.b, 255);
     paint.anti_alias = true;
     let stroke = Stroke {
         width: o.size as f32,

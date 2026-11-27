@@ -1,0 +1,10 @@
+[package]
+name = "elvryn-core"
+version = "0.1.0"
+edition = "2024"
+description = "Moteur de dessin d'Elvryn : modèle, format .dessin, historique, outils, export"
+
+# Aucune dépendance graphique ni système : le moteur doit pouvoir se compiler en WebAssembly.
+[dependencies]
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tiny-skia = "0.12"

@@ -2,7 +2,7 @@
 
 use eframe::egui::{Color32, Mesh, Painter, Rect, Shape, pos2, vec2};
 
-use super::camera::Camera;
+use crate::camera::Camera;
 
 /// Côté d'une case, en unités du monde.
 pub const CELL: f64 = 32.0;

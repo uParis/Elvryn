@@ -8,7 +8,7 @@ use std::f32::consts::TAU;
 
 use eframe::egui::{Color32, Pos2, Shape, Stroke, pos2};
 
-use super::camera::Camera;
+use crate::camera::Camera;
 use crate::doc::{Kind, Obj};
 
 /// Tolérance d'aplatissement des courbes, en pixels d'écran.
@@ -31,7 +31,7 @@ impl Xf {
 }
 
 pub fn draw_obj(out: &mut Vec<Shape>, o: &Obj, xf: &Xf) {
-    let color = o.rgb();
+    let color = crate::ui::palette::color32(o.rgb());
     let width = (o.size * xf.cam.z) as f32;
     let n = o.p.len() / 2;
     let at = |i: usize| xf.pt(o.p[2 * i], o.p[2 * i + 1]);
