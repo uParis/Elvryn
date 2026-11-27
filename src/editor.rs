@@ -388,6 +388,22 @@ impl Editor {
         }
     }
 
+    /// Remplace le dessin par celui d'un fichier ; l'historique repart de zéro.
+    pub fn load(&mut self, sketch: crate::doc::format::Sketch) {
+        self.gesture = None;
+        self.doc.objs.clear();
+        self.doc.sel.clear();
+        self.hist.clear();
+        for it in sketch.items {
+            let o = self.doc.mk(it.kind, &it.color, it.size, it.smooth, it.p);
+            self.doc.objs.push(o);
+        }
+        if let Some(cam) = sketch.cam {
+            self.cam = cam;
+        }
+        self.rev += 1;
+    }
+
     /// Recentre la vue sur le dessin.
     pub fn recenter(&mut self) {
         self.cam = Camera::framing(self.doc.bounds(), self.view.0, self.view.1);

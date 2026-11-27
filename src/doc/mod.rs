@@ -1,6 +1,8 @@
 //! Le dessin : une liste ordonnée de traits, chacun une suite de points du monde.
 //! Rien n'est une image ; tout est redessiné à chaque image, net à tous les zooms.
 
+pub mod format;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
