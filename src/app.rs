@@ -28,7 +28,7 @@ enum Pending {
     Quit,
 }
 
-pub struct PaintApp {
+pub struct App {
     ed: Editor,
     prefs: Prefs,
     hover: Option<Pos2>,
@@ -46,7 +46,7 @@ pub struct PaintApp {
     weight: (u64, String, usize),
 }
 
-impl PaintApp {
+impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // Ctrl + 0 et compagnie ne doivent pas zoomer l'interface
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -362,7 +362,7 @@ impl PaintApp {
             self.error = None;
         }
         let title = format!(
-            "{}{} — Paint",
+            "{}{} — Elvryn",
             if self.modified() { "*" } else { "" },
             self.file.name()
         );
@@ -469,7 +469,7 @@ fn btn(b: PointerButton) -> Option<Btn> {
     }
 }
 
-impl eframe::App for PaintApp {
+impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.keys(&ctx);

@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn a_saved_sketch_reads_back() {
-        let dir = std::env::temp_dir().join(format!("paint-rs-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("elvryn-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("essai.dessin");
         let text = r##"{"v":1,"bg":"#202124","cam":{"x":0,"y":0,"z":1},"o":[{"t":"l","c":"#e5484d","s":4,"p":[0,0,10,10]}]}"##;

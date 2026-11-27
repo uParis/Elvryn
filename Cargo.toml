@@ -1,8 +1,12 @@
 [package]
-name = "paint"
+name = "elvryn"
 version = "0.1.0"
 edition = "2024"
 description = "Carnet de croquis à canevas infini"
+
+[[bin]]
+name = "Elvryn"
+path = "src/main.rs"
 
 [dependencies]
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "default_fonts", "glow"] }

@@ -1,16 +1,16 @@
-# Paint
+# Elvryn
 
 Un carnet de croquis à canevas infini pour Windows, écrit en Rust avec eframe / egui.
 Chaque trait est une suite de points, redessinée à chaque image : le dessin reste net à tous les zooms
 et un croquis enregistré pèse quelques kilo-octets.
 
-C'est la version de bureau du Paint du portfolio : mêmes outils, mêmes raccourcis, même format de fichier `.dessin`.
+C'est la version de bureau du Paint de mon portfolio : mêmes outils, mêmes raccourcis, même format de fichier `.dessin`.
 
 ## Compiler
 
 ```sh
 cargo run             # version de développement
-cargo build --release # target/release/paint.exe, un seul fichier
+cargo build --release # target/release/Elvryn.exe, un seul fichier
 cargo test
 ```
 
@@ -40,7 +40,7 @@ cargo test
 | 0 | Recentrer la vue sur le dessin |
 | F | Plein écran |
 
-Un fichier `.dessin` peut aussi être passé en argument (`paint.exe croquis.dessin`), ce que fait « Ouvrir avec » de Windows.
+Un fichier `.dessin` peut aussi être passé en argument (`Elvryn.exe croquis.dessin`), ce que fait « Ouvrir avec » de Windows.
 
 ## Le format `.dessin`
 
@@ -58,4 +58,4 @@ La barre d'outils reprend celle de la version web ; ses icônes sont dessinées 
 nettes à toutes les tailles. Le thème clair ou sombre suit celui de Windows. Le panneau des
 réglages (l'engrenage) règle le lissage du trait, la grille et la couleur du fond.
 
-Les réglages sont gardés dans `%APPDATA%\paint-rs\reglages.json`.
+Les réglages sont gardés dans `%APPDATA%\Elvryn\reglages.json`.

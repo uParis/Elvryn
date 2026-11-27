@@ -735,6 +735,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
+name = "elvryn"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "kurbo",
+ "rfd",
+ "serde",
+ "serde_json",
+ "tiny-skia",
+]
+
+[[package]]
 name = "emath"
 version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1757,18 +1769,6 @@ checksum = "9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50"
 dependencies = [
  "futures-core",
  "pin-project-lite",
-]
-
-[[package]]
-name = "paint"
-version = "0.1.0"
-dependencies = [
- "eframe",
- "kurbo",
- "rfd",
- "serde",
- "serde_json",
- "tiny-skia",
 ]
 
 [[package]]
