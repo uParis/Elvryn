@@ -18,6 +18,16 @@ pub const RADIUS: u8 = 4;
 /// Famille des titres, en gras quand Segoe UI est là.
 pub const BOLD: &str = "gras";
 
+/// La barre de titre : un gris un peu plus soutenu que la barre d'outils, pour que les deux
+/// ne forment pas un seul gros cadre.
+pub fn title_fill(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(0x0f, 0x10, 0x12)
+    } else {
+        Color32::from_rgb(0xe6, 0xe7, 0xea)
+    }
+}
+
 /// Couleur d'accent : sélection, outil actif, interrupteurs.
 pub fn accent(dark: bool) -> Color32 {
     if dark {
