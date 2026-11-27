@@ -1,6 +1,9 @@
-//! Le fichier du croquis : son chemin, ce qui a été enregistré, et les boîtes de dialogue de Windows.
+//! Le fichier du croquis : son chemin, ce qui a été enregistré, et les boîtes de dialogue de Windows,
+//! ouvertes à part pour que la fenêtre reste dessinée pendant qu'elles sont affichées.
 
 use std::path::{Path, PathBuf};
+
+use rfd::AsyncFileDialog;
 
 use crate::doc::format::{self, Sketch};
 use crate::i18n::tr;
@@ -66,32 +69,31 @@ pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     })
 }
 
-pub fn pick_open() -> Option<PathBuf> {
-    rfd::FileDialog::new()
+/// « Ouvrir » : les croquis, et le JSON de la version web.
+pub fn open_dialog() -> AsyncFileDialog {
+    AsyncFileDialog::new()
         .set_title(tr().open_title)
         .add_filter(tr().sketch_filter, &[EXT])
         .add_filter("JSON", &["json"])
-        .pick_file()
 }
 
-pub fn pick_save(current: Option<&Path>, name: &str) -> Option<PathBuf> {
-    let mut dialog = rfd::FileDialog::new()
+/// « Enregistrer sous », dans le dossier du croquis s'il en a un.
+pub fn save_dialog(current: Option<&Path>, name: &str) -> AsyncFileDialog {
+    let mut dialog = AsyncFileDialog::new()
         .set_title(tr().save_title)
         .add_filter(tr().sketch_filter, &[EXT])
         .set_file_name(name);
     if let Some(dir) = current.and_then(Path::parent) {
         dialog = dialog.set_directory(dir);
     }
-    dialog.save_file().map(|p| with_ext(p, EXT))
+    dialog
 }
 
-pub fn pick_png() -> Option<PathBuf> {
-    rfd::FileDialog::new()
+pub fn png_dialog() -> AsyncFileDialog {
+    AsyncFileDialog::new()
         .set_title(tr().export_title)
         .add_filter(tr().png_filter, &["png"])
         .set_file_name(format!("{}.png", tr().png_file))
-        .save_file()
-        .map(|p| with_ext(p, "png"))
 }
 
 /// Ajoute l'extension quand elle manque.

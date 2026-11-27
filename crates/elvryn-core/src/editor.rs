@@ -48,6 +48,8 @@ pub struct Editor {
     pub view: (f64, f64),
     /// Augmente à chaque changement du dessin.
     pub rev: u64,
+    /// Augmente quand un geste modifie les traits à l'écran avant d'être enregistré.
+    edits: u64,
 }
 
 impl Default for Editor {
@@ -69,6 +71,7 @@ impl Editor {
             gesture: None,
             view: (800.0, 600.0),
             rev: 0,
+            edits: 0,
         }
     }
 
@@ -80,11 +83,17 @@ impl Editor {
         }
     }
 
+    /// Change dès que les traits du dessin changent à l'écran, geste en cours compris
+    /// (gomme, déplacement) : une vue mise en cache se redessine quand cette valeur change.
+    pub fn scene(&self) -> (u64, u64) {
+        (self.rev, self.edits)
+    }
+
     pub fn panning(&self) -> bool {
         matches!(self.gesture, Some((_, Gesture::Pan { .. })))
     }
 
-    #[cfg(test)]
+    /// Un geste est en cours.
     pub fn busy(&self) -> bool {
         self.gesture.is_some()
     }
@@ -132,6 +141,9 @@ impl Editor {
         } else if self.tool == Tool::Eraser {
             let mut erased = Vec::new();
             erase_at(&mut self.doc, self.size, wx, wy, &mut erased);
+            if !erased.is_empty() {
+                self.edits += 1;
+            }
             self.gesture = Some((
                 btn,
                 Gesture::Erase {
@@ -206,12 +218,16 @@ impl Editor {
                 let (wx, wy) = self.cam.s2w(sx, sy);
                 let step = 2f64.max(self.size * 0.5);
                 let n = ((wx - *lx).hypot(wy - *ly) / step).ceil().max(1.0) as usize;
+                let before = erased.len();
                 for i in 1..=n {
                     let t = i as f64 / n as f64;
                     let (x, y) = (*lx + (wx - *lx) * t, *ly + (wy - *ly) * t);
                     erase_at(&mut self.doc, self.size, x, y, erased);
                 }
                 (*lx, *ly) = (wx, wy);
+                if erased.len() != before {
+                    self.edits += 1;
+                }
             }
             Gesture::Move { ox, oy, dx, dy } => {
                 let (wx, wy) = self.cam.s2w(sx, sy);
@@ -228,6 +244,9 @@ impl Editor {
                 );
                 *dx += ddx;
                 *dy += ddy;
+                if ddx != 0.0 || ddy != 0.0 {
+                    self.edits += 1;
+                }
             }
             Gesture::Band { ax, ay, rect } => {
                 *rect = [ax.min(sx), ay.min(sy), ax.max(sx), ay.max(sy)];
