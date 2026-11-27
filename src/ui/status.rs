@@ -15,8 +15,8 @@ pub fn show(ui: &mut Ui, ed: &Editor, bytes: usize, name: &str) {
         ui.visuals_mut().override_text_color = Some(ui.visuals().weak_text_color());
         ui.label(format!("{} %", (ed.cam.z * 100.0).round()));
         ui.label(format!(
-            "{n} {} · {} {}",
-            if n > 1 { t.items } else { t.item },
+            "{} · {} {}",
+            t.count(n),
             thousands(pts, t),
             t.points
         ));
