@@ -13,7 +13,7 @@ use crate::files::{self, File};
 use crate::prefs::Prefs;
 use crate::tools::Tool;
 use crate::ui::toolbar::{self, Action};
-use crate::ui::{dialog, palette, status};
+use crate::ui::{self, dialog, palette, status};
 use crate::view;
 use crate::view::camera::Camera;
 
@@ -40,6 +40,8 @@ pub struct PaintApp {
     cache: view::cache::StrokeCache,
     /// Le panneau des réglages est ouvert.
     settings: bool,
+    /// Le canevas à l'écran, pour placer le panneau des réglages dans son coin.
+    canvas_rect: egui::Rect,
     /// Poids du fichier, recalculé quand le dessin ou le fond change.
     weight: (u64, String, usize),
 }
@@ -63,6 +65,7 @@ impl PaintApp {
             title: String::new(),
             cache: Default::default(),
             settings: false,
+            canvas_rect: egui::Rect::NOTHING,
             weight: (u64::MAX, String::new(), 0),
         };
         app.fit_ink();
@@ -109,6 +112,41 @@ impl PaintApp {
             Action::Full => Self::toggle_fullscreen(ctx),
             Action::Settings => self.settings = !self.settings,
         }
+    }
+
+    /// Le panneau des réglages, dans le coin haut droit du canevas.
+    fn settings_panel(&mut self, ctx: &egui::Context) {
+        if !self.settings {
+            return;
+        }
+        let corner = self.canvas_rect.right_top() + egui::vec2(-8.0, 8.0);
+        let changes = egui::Area::new(egui::Id::unique("reglages"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::RIGHT_TOP)
+            .fixed_pos(corner)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .show(ui, |ui| ui::settings::show(ui, &self.prefs))
+                    .inner
+            })
+            .inner;
+        if changes.is_empty() {
+            return;
+        }
+        for c in changes {
+            match c {
+                ui::settings::Change::Smooth(v) => {
+                    self.prefs.smooth = v;
+                    self.ed.smooth = v;
+                }
+                ui::settings::Change::Grid(v) => self.prefs.grid = v,
+                ui::settings::Change::Bg(bg) => {
+                    self.prefs.bg = bg;
+                    self.fit_ink();
+                }
+            }
+        }
+        self.prefs.save();
     }
 
     fn toolbar(&mut self, ui: &mut Ui) -> Vec<Action> {
@@ -284,6 +322,7 @@ impl PaintApp {
             match key {
                 Key::G => self.toggle_grid(),
                 Key::F => Self::toggle_fullscreen(ctx),
+                Key::Escape if self.settings => self.settings = false,
                 Key::Escape => self.ed.doc.sel.clear(),
                 Key::Delete | Key::Backspace => {
                     self.ed.delete_selection();
@@ -335,6 +374,7 @@ impl PaintApp {
 
     fn canvas(&mut self, ui: &mut Ui) {
         let rect = ui.max_rect();
+        self.canvas_rect = rect;
         ui.allocate_rect(rect, Sense::click_and_drag());
         let ctx = ui.ctx().clone();
         let layer = ui.layer_id();
@@ -363,6 +403,8 @@ impl PaintApp {
                     if !pressed {
                         self.ed.up(btn);
                     } else if over(pos) {
+                        // un clic sur le canevas referme les réglages, comme dans la version web
+                        self.settings = false;
                         let (x, y) = local(pos);
                         self.ed.down(x, y, btn, modifiers.shift, space);
                     }
@@ -448,6 +490,7 @@ impl eframe::App for PaintApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.canvas(ui));
+        self.settings_panel(&ctx);
         self.window(&ctx);
     }
 }
