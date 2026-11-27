@@ -1,0 +1,149 @@
+//! Rendu des traits : chaque trait devient des formes egui à la taille de l'écran.
+//!
+//! Le canevas du navigateur trace avec des bouts et des jointures ronds. Les chemins
+//! d'egui ont des bouts plats et des jointures en onglet : on coupe donc le chemin à
+//! chaque angle vif et on pose un disque aux bouts et aux coupures.
+
+use std::f32::consts::TAU;
+
+use eframe::egui::{Color32, Pos2, Shape, Stroke, pos2};
+
+use super::camera::Camera;
+use crate::doc::{Kind, Obj};
+
+/// Tolérance d'aplatissement des courbes, en pixels d'écran.
+const TOLERANCE: f32 = 0.1;
+/// Au-delà de cet angle (cos 20°), une jointure en onglet se verrait : on coupe.
+const COS_SPLIT: f32 = 0.94;
+
+/// Monde vers écran absolu.
+#[derive(Clone, Copy)]
+pub struct Xf {
+    pub origin: Pos2,
+    pub cam: Camera,
+}
+
+impl Xf {
+    pub fn pt(&self, x: f64, y: f64) -> Pos2 {
+        let (sx, sy) = self.cam.w2s(x, y);
+        pos2(self.origin.x + sx as f32, self.origin.y + sy as f32)
+    }
+}
+
+pub fn draw_obj(out: &mut Vec<Shape>, o: &Obj, xf: &Xf) {
+    let color = o.rgb();
+    let width = (o.size * xf.cam.z) as f32;
+    let n = o.p.len() / 2;
+    let at = |i: usize| xf.pt(o.p[2 * i], o.p[2 * i + 1]);
+    match o.kind {
+        Kind::Brush => {
+            if n == 0 {
+                return;
+            }
+            if n == 1 {
+                out.push(Shape::circle_filled(at(0), width / 2.0, color));
+                return;
+            }
+            let mut pts = Vec::with_capacity(n);
+            if o.smooth && n > 2 {
+                // courbes quadratiques qui passent par les milieux des segments
+                let mut cur = at(0);
+                pts.push(cur);
+                for i in 1..n - 1 {
+                    let (c, next) = (at(i), at(i + 1));
+                    let end = pos2((c.x + next.x) / 2.0, (c.y + next.y) / 2.0);
+                    flatten_quad(&mut pts, cur, c, end);
+                    cur = end;
+                }
+                pts.push(at(n - 1));
+            } else {
+                pts.extend((0..n).map(at));
+            }
+            stroke_polyline(out, &pts, width, color);
+        }
+        Kind::Line if n >= 2 => stroke_polyline(out, &[at(0), at(1)], width, color),
+        Kind::Rect if n >= 2 => {
+            let (a, b) = (at(0), at(1));
+            let (x0, y0, x1, y1) = (a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y));
+            let pts = [
+                pos2(x0, y0),
+                pos2(x1, y0),
+                pos2(x1, y1),
+                pos2(x0, y1),
+                pos2(x0, y0),
+            ];
+            stroke_polyline(out, &pts, width, color);
+        }
+        Kind::Ellipse if n >= 2 => {
+            let (a, b) = (at(0), at(1));
+            let c = pos2((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+            let (rx, ry) = ((b.x - a.x).abs() / 2.0, (b.y - a.y).abs() / 2.0);
+            let steps = ellipse_steps(rx.max(ry));
+            let pts: Vec<Pos2> = (0..=steps)
+                .map(|i| {
+                    let t = i as f32 / steps as f32 * TAU;
+                    pos2(c.x + rx * t.cos(), c.y + ry * t.sin())
+                })
+                .collect();
+            stroke_polyline(out, &pts, width, color);
+        }
+        _ => {}
+    }
+}
+
+/// Assez de segments pour qu'une corde ne s'écarte pas du cercle de plus de la tolérance.
+fn ellipse_steps(r: f32) -> usize {
+    if r <= TOLERANCE {
+        return 8;
+    }
+    let step = (8.0 * TOLERANCE / r).sqrt();
+    ((TAU / step).ceil() as usize).clamp(8, 1024)
+}
+
+/// Ajoute la courbe de `a` (déjà dans `out`) à `b` par le point de contrôle `c`.
+fn flatten_quad(out: &mut Vec<Pos2>, a: Pos2, c: Pos2, b: Pos2) {
+    // l'écart d'une corde est au plus |a − 2c + b| / (4 n²)
+    let dd = (a.to_vec2() - 2.0 * c.to_vec2() + b.to_vec2()).length();
+    let n = ((dd / (4.0 * TOLERANCE)).sqrt().ceil() as usize).clamp(1, 32);
+    for i in 1..=n {
+        let t = i as f32 / n as f32;
+        let u = 1.0 - t;
+        out.push(pos2(
+            u * u * a.x + 2.0 * u * t * c.x + t * t * b.x,
+            u * u * a.y + 2.0 * u * t * c.y + t * t * b.y,
+        ));
+    }
+}
+
+/// Trace une ligne brisée avec bouts et jointures ronds.
+pub fn stroke_polyline(out: &mut Vec<Shape>, pts: &[Pos2], width: f32, color: Color32) {
+    let r = width / 2.0;
+    // vu de loin, les points serrés à moins d'un tiers de pixel n'apportent rien
+    let mut v: Vec<Pos2> = Vec::with_capacity(pts.len());
+    for (i, &p) in pts.iter().enumerate() {
+        let last = i + 1 == pts.len();
+        match v.last() {
+            Some(q) if (*q - p).length_sq() < if last { 1e-6 } else { 0.1 } => {}
+            _ => v.push(p),
+        }
+    }
+    let Some(&first) = v.first() else { return };
+    if v.len() == 1 {
+        out.push(Shape::circle_filled(first, r, color));
+        return;
+    }
+    let stroke = Stroke::new(width, color);
+    let mut start = 0;
+    for i in 1..v.len() - 1 {
+        let d0 = (v[i] - v[i - 1]).normalized();
+        let d1 = (v[i + 1] - v[i]).normalized();
+        if d0.dot(d1) < COS_SPLIT {
+            out.push(Shape::line(v[start..=i].to_vec(), stroke));
+            out.push(Shape::circle_filled(v[i], r, color));
+            start = i;
+        }
+    }
+    out.push(Shape::line(v[start..].to_vec(), stroke));
+    out.push(Shape::circle_filled(first, r, color));
+    out.push(Shape::circle_filled(v[v.len() - 1], r, color));
+}
