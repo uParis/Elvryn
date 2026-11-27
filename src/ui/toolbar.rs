@@ -7,7 +7,7 @@ use eframe::egui::{self, Color32, Rect, Response, Sense, Stroke, Ui, vec2};
 use super::icons::{self, Icon};
 use super::palette::{self, COLORS};
 use super::theme::{RADIUS, accent};
-use super::widgets::{custom_color, snap, swatch};
+use super::widgets::{custom_color, mix, slider, snap, swatch};
 use crate::tools::Tool;
 
 pub enum Action {
@@ -38,8 +38,8 @@ pub struct State<'a> {
     pub settings: bool,
 }
 
-const BUTTON: f32 = 30.0;
-const ICON: f32 = 18.0;
+const BUTTON: f32 = 28.0;
+const ICON: f32 = 16.0;
 
 pub fn icon_for(tool: Tool) -> Icon {
     match tool {
@@ -144,16 +144,10 @@ pub fn show(ui: &mut Ui, st: &State) -> Vec<Action> {
 
         // épaisseur
         let mut size = st.size;
-        let slider = ui
-            .add_sized(
-                [90.0, BUTTON],
-                egui::Slider::new(&mut size, 1.0..=48.0)
-                    .step_by(1.0)
-                    .trailing_fill(true)
-                    .show_value(false),
-            )
-            .on_hover_text("Épaisseur");
-        if slider.changed() {
+        if slider(ui, &mut size, 1.0..=48.0, BUTTON)
+            .on_hover_text("Épaisseur")
+            .changed()
+        {
             out.push(Action::Size(size));
         }
         ui.add_sized([26.0, BUTTON], egui::Label::new(format!("{}", size as i64)));
@@ -240,8 +234,10 @@ fn icon_button(ui: &mut Ui, icon: Icon, tip: &str, on: bool, enabled: bool) -> R
         } else {
             Color32::TRANSPARENT
         };
+        // une couleur grise opaque : une couleur transparente ferait ressortir chaque
+        // recouvrement du tracé de l'icône
         let fg = if !enabled {
-            v.weak_text_color().gamma_multiply(0.6)
+            mix(v.panel_fill, v.text_color(), 0.32)
         } else if on {
             accent
         } else {

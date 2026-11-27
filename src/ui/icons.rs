@@ -73,8 +73,8 @@ fn elements(icon: Icon) -> &'static [El] {
             ),
         ],
         Icon::Save => &[
-            P("M5 3h11l3 3v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z"),
-            P("M8 3v5h7V3M8 21v-7h8v7"),
+            P("M4 6a2 2 0 0 1 2-2h10.2L20 7.8V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"),
+            P("M8 4v4h7V4M7.5 20v-6h9v6"),
         ],
         Icon::Png => &[
             R(3.0, 4.0, 18.0, 16.0, 2.0),

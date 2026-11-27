@@ -6,11 +6,76 @@ use eframe::egui::{
     vec2,
 };
 
+use std::ops::RangeInclusive;
+
 use super::palette;
 use super::theme::{RADIUS, accent};
 
 /// Côté d'une pastille de couleur.
-pub const SWATCH: f32 = 18.0;
+pub const SWATCH: f32 = 16.0;
+
+/// Mélange opaque de deux couleurs : `t` = 0 donne `a`, 1 donne `b`.
+pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+}
+
+/// Un curseur fin : un rail de 4 px rempli d'accent jusqu'à un petit carré blanc,
+/// blanc dans les deux thèmes, comme dans la version web.
+pub fn slider(ui: &mut Ui, value: &mut f64, range: RangeInclusive<f64>, height: f32) -> Response {
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(88.0, height), Sense::CLICK | Sense::DRAG);
+    let (lo, hi) = (*range.start(), *range.end());
+    let thumb = 12.0;
+    let left = rect.left() + thumb / 2.0;
+    let width = rect.width() - thumb;
+    if let Some(p) = resp.interact_pointer_pos() {
+        let t = ((p.x - left) / width).clamp(0.0, 1.0) as f64;
+        let v = (lo + t * (hi - lo)).round();
+        if v != *value {
+            *value = v;
+            resp.mark_changed();
+        }
+    }
+    let t = ((*value - lo) / (hi - lo)).clamp(0.0, 1.0) as f32;
+    let x = left + t * width;
+    let y = rect.center().y;
+    let v = ui.visuals();
+    let rail = if v.dark_mode {
+        Color32::from_rgb(0x3a, 0x3c, 0x41)
+    } else {
+        Color32::from_rgb(0xd4, 0xd6, 0xda)
+    };
+    let p = ui.painter();
+    let track = Rect::from_min_max(pos2(left, y - 2.0), pos2(left + width, y + 2.0));
+    p.rect_filled(snap(ui, track), 2.0, rail);
+    p.rect_filled(
+        snap(ui, Rect::from_min_max(track.min, pos2(x, track.max.y))),
+        2.0,
+        accent(v.dark_mode),
+    );
+    let grow = if resp.hovered() || resp.dragged() {
+        1.0
+    } else {
+        0.0
+    };
+    let knob = snap(
+        ui,
+        Rect::from_center_size(pos2(x, y), vec2(thumb + grow, thumb + grow)),
+    );
+    p.rect_filled(
+        knob.translate(vec2(0.0, 1.0)),
+        3.0,
+        Color32::from_black_alpha(60),
+    );
+    p.rect_filled(knob, 3.0, Color32::WHITE);
+    p.rect_stroke(
+        knob,
+        3.0,
+        Stroke::new(1.0, Color32::from_black_alpha(50)),
+        StrokeKind::Inside,
+    );
+    resp
+}
 
 /// Cale un rectangle sur la grille des pixels physiques.
 pub fn snap(ui: &Ui, r: Rect) -> Rect {

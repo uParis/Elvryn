@@ -139,7 +139,6 @@ impl App {
                     self.prefs.smooth = v;
                     self.ed.smooth = v;
                 }
-                ui::settings::Change::Grid(v) => self.prefs.grid = v,
                 ui::settings::Change::Bg(bg) => {
                     self.prefs.bg = bg;
                     self.fit_ink();
