@@ -11,6 +11,8 @@ pub mod camera;
 pub mod doc;
 pub mod editor;
 pub mod export;
+pub mod geometry;
 pub mod history;
+pub mod index;
 pub mod num;
 pub mod tools;

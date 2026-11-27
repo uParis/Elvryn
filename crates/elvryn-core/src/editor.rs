@@ -50,6 +50,12 @@ pub struct Editor {
     pub rev: u64,
 }
 
+impl Default for Editor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Editor {
     pub fn new() -> Self {
         Self {
