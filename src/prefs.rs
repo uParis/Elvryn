@@ -29,7 +29,7 @@ impl Default for Prefs {
 impl Prefs {
     fn path() -> Option<PathBuf> {
         let base = std::env::var_os("APPDATA")?;
-        Some(PathBuf::from(base).join("paint-rs").join("reglages.json"))
+        Some(PathBuf::from(base).join("Elvryn").join("reglages.json"))
     }
 
     pub fn load() -> Self {
