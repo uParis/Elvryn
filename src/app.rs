@@ -8,6 +8,7 @@ use eframe::egui::{
 
 use crate::doc::format::{self, Sketch};
 use crate::editor::{Btn, Editor};
+use crate::export;
 use crate::files::{self, File};
 use crate::prefs::Prefs;
 use crate::tools::Tool;
@@ -146,6 +147,27 @@ impl PaintApp {
         }
     }
 
+    /// Exporte le dessin en PNG ; un dessin vide n'a rien à exporter.
+    fn export_png(&mut self) {
+        self.ed.finish();
+        let Some(pixmap) = export::render(&self.ed.doc.objs, &self.prefs.bg) else {
+            return;
+        };
+        let Some(path) = files::pick_png() else {
+            return;
+        };
+        let written = pixmap
+            .encode_png()
+            .map_err(|e| e.to_string())
+            .and_then(|png| files::write(&path, png).map_err(|e| e.to_string()));
+        if let Err(e) = written {
+            self.error = Some(format!(
+                "Impossible d’exporter « {} » : {e}",
+                files::display(&path)
+            ));
+        }
+    }
+
     fn bytes(&mut self) -> usize {
         if self.weight.0 != self.ed.rev || self.weight.1 != self.prefs.bg {
             let n = format::write(&self.ed.doc.objs, &self.ed.cam, &self.prefs.bg).len();
@@ -182,6 +204,7 @@ impl PaintApp {
                     Key::S => {
                         self.save();
                     }
+                    Key::E if modifiers.shift => self.export_png(),
                     Key::O => self.request(ctx, Pending::Open(None)),
                     Key::N => self.request(ctx, Pending::New),
                     _ => {}
