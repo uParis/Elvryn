@@ -179,6 +179,9 @@ pub fn paint_obj(o: &Obj, view: &View, window: &mut Window) {
 /// La grille : des cases comme du papier quadrillé, une ligne forte toutes les quatre, chaque
 /// ligne large d'un pixel de l'écran et posée sur la grille des pixels.
 fn paint_grid(bounds: Bounds<Pixels>, cam: &Camera, light_bg: bool, window: &mut Window) {
+    if !(cam.x.is_finite() && cam.y.is_finite() && cam.z.is_finite() && cam.z > 0.0) {
+        return;
+    }
     let mut gw = GRID;
     while gw * cam.z < GRID_MIN_PX {
         gw *= 2.0;
@@ -194,21 +197,29 @@ fn paint_grid(bounds: Bounds<Pixels>, cam: &Camera, light_bg: bool, window: &mut
     let snap = |v: f32| (v * ppp).round() / ppp;
     let (x0, y0) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
     let (w, h) = (f64::from(bounds.size.width), f64::from(bounds.size.height));
-    let mut k = (cam.x / gw).floor() as i64;
-    while k as f64 * gw <= cam.x + w / cam.z {
-        let x = snap(x0 + ((k as f64 * gw - cam.x) * cam.z) as f32);
-        let c = if k % 4 == 0 { major } else { minor };
+    // autant de lignes que l'écran en montre, comptées en flottants : une caméra très loin de
+    // l'origine ferait déborder un compteur entier
+    let lines = |from: f64, span: f64| {
+        let k0 = (from / gw).floor();
+        let n = (span / cam.z / gw).ceil() as usize + 1;
+        (0..=n).map(move |i| k0 + i as f64)
+    };
+    let tone = |k: f64| {
+        if k.rem_euclid(4.0) == 0.0 {
+            major
+        } else {
+            minor
+        }
+    };
+    for k in lines(cam.x, w) {
+        let x = snap(x0 + ((k * gw - cam.x) * cam.z) as f32);
         let r = Bounds::new(point(px(x), px(y0)), size(px(one), bounds.size.height));
-        window.paint_quad(fill(r, c));
-        k += 1;
+        window.paint_quad(fill(r, tone(k)));
     }
-    let mut k = (cam.y / gw).floor() as i64;
-    while k as f64 * gw <= cam.y + h / cam.z {
-        let y = snap(y0 + ((k as f64 * gw - cam.y) * cam.z) as f32);
-        let c = if k % 4 == 0 { major } else { minor };
+    for k in lines(cam.y, h) {
+        let y = snap(y0 + ((k * gw - cam.y) * cam.z) as f32);
         let r = Bounds::new(point(px(x0), px(y)), size(bounds.size.width, px(one)));
-        window.paint_quad(fill(r, c));
-        k += 1;
+        window.paint_quad(fill(r, tone(k)));
     }
 }
 
@@ -358,7 +369,10 @@ impl Elvryn {
         let busy = self.ed.busy();
         let changed = hover != self.hover;
         self.hover = hover;
-        if busy {
+        if busy && ev.pressed_button.is_none() {
+            // le bouton a été relâché sans que la fenêtre le voie : le geste s'arrête là
+            self.ed.finish();
+        } else if busy {
             let (x, y) = local(bounds, ev.position);
             self.ed.drag(x, y, ev.modifiers.shift);
         }

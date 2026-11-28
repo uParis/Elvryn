@@ -16,6 +16,7 @@ use super::widgets::{
 };
 use crate::app::{Drag, Elvryn, Pending, Popup, Target};
 use crate::i18n::tr;
+use crate::prefs::{MAX_SIZE, MIN_SIZE};
 use crate::sound::{self, Sound};
 use crate::tools::Tool;
 
@@ -493,7 +494,7 @@ impl Elvryn {
                 // le carré reste entier dans le rail : le bout du rail est à un demi-carré du bord
                 let x = u * width;
                 let t = ((x - THUMB / 2.0) / (width - THUMB)).clamp(0.0, 1.0) as f64;
-                let size = (1.0 + t * 47.0).round();
+                let size = (MIN_SIZE + t * (MAX_SIZE - MIN_SIZE)).round();
                 if size != self.ed.size {
                     self.ed.set_size(size);
                 }
@@ -512,7 +513,11 @@ impl Elvryn {
     }
 
     pub fn pad_end(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.drag, Some(Drag::Square(_) | Drag::Hue(_))) {
+        if self.drag == Some(Drag::Size) {
+            // l'épaisseur sera encore là au prochain lancement
+            self.prefs.size = self.ed.size;
+        }
+        if self.drag.is_some() {
             self.prefs.save();
         }
         self.drag = None;
@@ -534,7 +539,7 @@ fn paint_slider(
     let y = f32::from(b.origin.y) + f32::from(b.size.height) / 2.0;
     let left = x0 + THUMB / 2.0;
     let width = w - THUMB;
-    let t = ((value - 1.0) / 47.0).clamp(0.0, 1.0) as f32;
+    let t = ((value - MIN_SIZE) / (MAX_SIZE - MIN_SIZE)).clamp(0.0, 1.0) as f32;
     let x = left + t * width;
     let track = |x1: f32| {
         Bounds::from_corners(

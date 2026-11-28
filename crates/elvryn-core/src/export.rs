@@ -217,7 +217,12 @@ fn draw(pixmap: &mut Pixmap, o: &Obj, tf: Transform) {
 
 /// Un nombre court : deux décimales au plus, sans zéros inutiles.
 fn num(v: f64) -> String {
-    let s = format!("{v:.2}");
+    fixed(v, 2)
+}
+
+/// Un nombre à `d` décimales au plus, sans zéros inutiles.
+fn fixed(v: f64, d: usize) -> String {
+    let s = format!("{v:.d$}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".into() } else { s.into() }
 }
@@ -329,8 +334,9 @@ pub fn pdf(objs: &[ObjRef], bg: &str) -> Option<Vec<u8>> {
     let _ = writeln!(
         s,
         "{} 0 0 {} {} {} cm",
-        num(k),
-        num(-k),
+        // l'échelle d'un très grand dessin garde ses décimales : arrondie, il déborderait
+        fixed(k, 6),
+        fixed(-k, 6),
         num(-ox * k),
         num(ph + oy * k)
     );
@@ -584,5 +590,18 @@ xref
         let o = line(&mut doc, "#e5484d", [0.0, 0.0, 50_000.0, 10.0]);
         let text = String::from_utf8_lossy(&pdf(&[o], "#202124").unwrap()).into_owned();
         assert!(text.contains("/MediaBox [0 0 14400 "), "{text}");
+        // 14400 / (50 000 + 2 × 24 + 4) : l'échelle n'est pas arrondie au centième
+        assert!(text.contains("0.287701 0 0 -0.287701 "), "{text}");
+    }
+
+    #[test]
+    fn strokes_without_points_do_not_break_exports() {
+        let mut doc = Doc::new();
+        let empty = doc.mk(Kind::Brush, "#e5484d", 4.0, false, Vec::new());
+        assert!(export(std::slice::from_ref(&empty), "#202124", Format::Svg).is_none());
+        let l = line(&mut doc, "#e5484d", [0.0, 0.0, 100.0, 0.0]);
+        let svg = svg(&[empty, l], "#202124").unwrap();
+        assert!(svg.contains("viewBox=\"-26 -26 152 52\""), "{svg}");
+        assert!(!svg.contains("inf") && !svg.contains("NaN"));
     }
 }
