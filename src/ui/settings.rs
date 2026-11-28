@@ -311,6 +311,10 @@ impl Elvryn {
             .border_color(c.popup_line)
             .rounded(px(8.0))
             .shadow(popup_shadow(&c))
+            // pendant qu'il s'efface, un clic n'atteint plus ses commandes
+            .when(closing, |d| {
+                d.capture_any_mouse_down(|_, _, cx| cx.stop_propagation())
+            })
             .with_animation(
                 id,
                 Animation::new(Duration::from_millis(ms)).with_easing(ease_out_quint()),

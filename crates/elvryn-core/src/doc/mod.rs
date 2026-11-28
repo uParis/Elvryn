@@ -196,15 +196,19 @@ impl Doc {
     }
 }
 
+/// La boîte qui contient toutes les autres. Un trait sans point a une boîte vide, retournée et
+/// infinie : elle est ignorée, sinon le cadrage, la vue recentrée et l'export deviendraient NaN.
 pub fn union(boxes: impl Iterator<Item = [f64; 4]>) -> Option<[f64; 4]> {
-    boxes.reduce(|a, b| {
-        [
-            a[0].min(b[0]),
-            a[1].min(b[1]),
-            a[2].max(b[2]),
-            a[3].max(b[3]),
-        ]
-    })
+    boxes
+        .filter(|b| b.iter().all(|v| v.is_finite()) && b[0] <= b[2] && b[1] <= b[3])
+        .reduce(|a, b| {
+            [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].max(b[2]),
+                a[3].max(b[3]),
+            ]
+        })
 }
 
 /// Une couleur opaque.

@@ -25,6 +25,12 @@ fn cell(v: f64) -> i64 {
     (v / CELL).floor() as i64
 }
 
+/// Le nombre de cases d'un rectangle de cases. En flottant : des coordonnées extrêmes donnent
+/// des cases aux bornes de i64, dont la différence déborderait.
+fn area(x0: i64, y0: i64, x1: i64, y1: i64) -> f64 {
+    (x1 as f64 - x0 as f64 + 1.0) * (y1 as f64 - y0 as f64 + 1.0)
+}
+
 impl SpatialIndex {
     pub fn new(objs: &[ObjRef]) -> Self {
         let mut index = Self::default();
@@ -42,7 +48,7 @@ impl SpatialIndex {
             return;
         }
         let (x0, y0, x1, y1) = (cell(b[0]), cell(b[1]), cell(b[2]), cell(b[3]));
-        if (x1 - x0 + 1) * (y1 - y0 + 1) > MAX_CELLS {
+        if area(x0, y0, x1, y1) > MAX_CELLS as f64 {
             self.huge.push(id);
             return;
         }
@@ -66,7 +72,7 @@ impl SpatialIndex {
         let mut out: HashSet<u64> = self.huge.iter().copied().collect();
         let (x0, y0, x1, y1) = (cell(r[0]), cell(r[1]), cell(r[2]), cell(r[3]));
         // une vue très dézoomée couvre plus de cases qu'il n'y a de traits : on prend tout
-        if (x1 - x0 + 1) * (y1 - y0 + 1) > self.cells.len() as i64 {
+        if area(x0, y0, x1, y1) > self.cells.len() as f64 {
             out.extend(self.cells.values().flatten().copied());
             return out;
         }
@@ -85,6 +91,31 @@ impl SpatialIndex {
 mod tests {
     use super::*;
     use crate::doc::{DEFAULT_INK, Doc, Kind};
+
+    #[test]
+    fn extreme_coordinates_are_kept_aside_without_overflow() {
+        let mut doc = Doc::new();
+        let far = doc.mk(
+            Kind::Line,
+            DEFAULT_INK,
+            4.0,
+            false,
+            vec![-1e30, 0.0, 1e30, 0.0],
+        );
+        let wide = doc.mk(
+            Kind::Line,
+            DEFAULT_INK,
+            4.0,
+            false,
+            vec![-1e12, -1e12, 1e12, 1e12],
+        );
+        let id = far.borrow().id;
+        let index = SpatialIndex::new(&[far, wide]);
+        assert_eq!(index.len(), 2);
+        assert!(index.query([0.0, 0.0, 10.0, 10.0]).contains(&id));
+        // une vue démesurée ne déborde pas non plus
+        index.query([-1e300, -1e300, 1e300, 1e300]);
+    }
 
     #[test]
     fn only_nearby_strokes_are_returned() {

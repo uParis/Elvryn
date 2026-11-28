@@ -118,6 +118,9 @@ impl Elvryn {
         crate::platform::install(window);
         let mut ed = Editor::new();
         ed.smooth = prefs.smooth;
+        // le pinceau tel qu'on l'a laissé
+        ed.size = prefs.size;
+        ed.color = prefs.color.clone();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("#rrggbb"));
@@ -210,6 +213,7 @@ impl Elvryn {
         if let Some(ink) = palette::ink_for(&self.ed.color, &self.prefs.bg) {
             // sans toucher à la sélection
             self.ed.color = ink.into();
+            self.prefs.color = ink.into();
         }
     }
 
@@ -411,9 +415,13 @@ impl Elvryn {
                 Some(_) => path,
                 None => files::with_ext(path, export::Format::Png.ext()),
             };
-            let written = export::export(&objs, &bg, format.unwrap_or(export::Format::Png))
-                .unwrap_or_else(|| Err(String::new()))
-                .and_then(|bytes| files::write(&path, bytes).map_err(|e| e.to_string()));
+            // des traits sans aucun point n'ont rien à montrer : pas de fichier
+            let Some(bytes) = export::export(&objs, &bg, format.unwrap_or(export::Format::Png))
+            else {
+                return;
+            };
+            let written =
+                bytes.and_then(|bytes| files::write(&path, bytes).map_err(|e| e.to_string()));
             if written.is_ok() {
                 sound::play(Sound::Saved);
             }
@@ -518,16 +526,20 @@ impl Elvryn {
 
     // ------------------------------------------------------------------ couleurs
 
-    /// Une couleur choisie dans la palette.
+    /// Une couleur choisie dans la palette ; elle sera encore là au prochain lancement.
     pub fn set_color(&mut self, hex: &str) {
         self.ed.set_color(hex);
+        self.prefs.color = self.ed.color.clone();
+        self.prefs.save();
     }
 
     /// Une couleur libre : elle s'applique et devient la pastille « dernière couleur ».
     pub fn pick(&mut self, target: Target, hex: String) {
         match target {
             Target::Ink => {
+                // enregistré à la fin du geste, ou quand le code est tapé
                 self.ed.set_color(&hex);
+                self.prefs.color = hex.clone();
                 self.prefs.remember(&hex);
             }
             Target::Background => {
@@ -624,7 +636,13 @@ impl Elvryn {
                 if text.len() == 7
                     && let Some(hsv) = palette::hex_to_hsv(&text)
                 {
-                    self.picker.hsv = hsv;
+                    // un gris garde la teinte d'avant, comme dans le carré
+                    let keep_hue = hsv[1] == 0.0 || hsv[2] == 0.0;
+                    self.picker.hsv = if keep_hue {
+                        [self.picker.hsv[0], hsv[1], hsv[2]]
+                    } else {
+                        hsv
+                    };
                     self.picker.shown = text.clone();
                     self.pick(target, text);
                     self.prefs.save();
@@ -699,9 +717,8 @@ impl Elvryn {
     }
 
     /// Fin de la saisie du nom ; le clavier revient au canevas.
-    pub fn end_rename(&mut self, _done: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn end_rename(&mut self, _done: bool, _window: &mut Window, cx: &mut Context<Self>) {
         if self.rename.take().is_some() {
-            window.focus(&self.focus, cx);
             cx.notify();
         }
     }
@@ -721,6 +738,17 @@ impl Render for Elvryn {
         self.sync_sheet(cx);
         if let Some(Popup::Picker(target)) = self.popup {
             self.sync_picker(target, window, cx);
+        }
+        // Le sélecteur refermé, son champ disparaît mais gardait le clavier : les raccourcis ne
+        // répondaient plus. Sans champ de saisie à l'écran, le clavier revient au canevas.
+        let picker_open = matches!(self.popup, Some(Popup::Picker(_)));
+        if !picker_open && self.rename.is_none() && !self.focus.is_focused(window) {
+            window.focus(&self.focus, cx);
+        }
+        // le sélecteur refermé pendant un glissé : le geste se termine et la couleur est gardée
+        if !picker_open && matches!(self.drag, Some(Drag::Square(_) | Drag::Hue(_))) {
+            self.drag = None;
+            self.prefs.save();
         }
         let c = self.colors();
         let full = window.is_fullscreen();

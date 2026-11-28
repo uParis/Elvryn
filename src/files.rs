@@ -63,10 +63,11 @@ pub fn read(path: &Path) -> Result<Sketch, String> {
 /// un croquis à moitié écrit.
 pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     let tmp = with_ext(path.to_path_buf(), "tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    std::fs::write(&tmp, bytes)
+        .and_then(|()| std::fs::rename(&tmp, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
 }
 
 /// « Ouvrir » : les croquis, et le JSON de la version web.

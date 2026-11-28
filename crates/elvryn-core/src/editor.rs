@@ -2,7 +2,7 @@
 //!
 //! Les positions reçues sont en points d'écran, relatives au coin du canevas.
 
-use crate::camera::Camera;
+use crate::camera::{Camera, ZOOM_MAX, ZOOM_MIN};
 use crate::doc::{DEFAULT_INK, Doc, Kind, ObjRef};
 use crate::history::{History, Op, apply};
 use crate::num::to_fixed;
@@ -10,6 +10,8 @@ use crate::tools::{Tool, hit};
 
 /// Le pinceau n'ajoute un point qu'après ce déplacement à l'écran.
 const BRUSH_STEP_PX: f64 = 1.6;
+/// En dessous, en points d'écran, un rectangle de sélection n'est qu'un clic.
+const BAND_MIN_PX: f64 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Btn {
@@ -30,7 +32,14 @@ pub enum Gesture {
         erased: Vec<ObjRef>,
     },
     /// Déplacement de la sélection : point de départ dans le monde, décalage déjà appliqué.
-    Move { ox: f64, oy: f64, dx: f64, dy: f64 },
+    /// Déplacement des traits choisis au début du geste, même si la sélection change en route.
+    Move {
+        objs: Vec<ObjRef>,
+        ox: f64,
+        oy: f64,
+        dx: f64,
+        dy: f64,
+    },
     /// Rectangle de sélection en points d'écran : coin d'ancrage et rectangle courant.
     Band { ax: f64, ay: f64, rect: [f64; 4] },
 }
@@ -181,6 +190,7 @@ impl Editor {
             .is_some_and(|b| wx >= b[0] && wx <= b[2] && wy >= b[1] && wy <= b[3]);
         let g = if target.is_some() || inside {
             Gesture::Move {
+                objs: selected(&self.doc),
                 ox: wx,
                 oy: wy,
                 dx: 0.0,
@@ -229,14 +239,19 @@ impl Editor {
                     self.edits += 1;
                 }
             }
-            Gesture::Move { ox, oy, dx, dy } => {
+            Gesture::Move {
+                objs,
+                ox,
+                oy,
+                dx,
+                dy,
+            } => {
                 let (wx, wy) = self.cam.s2w(sx, sy);
                 let (ddx, ddy) = (wx - *ox - *dx, wy - *oy - *dy);
-                let objs = selected(&self.doc);
                 apply(
                     &mut self.doc,
                     &Op::Move {
-                        objs,
+                        objs: objs.clone(),
                         dx: ddx,
                         dy: ddy,
                     },
@@ -308,14 +323,16 @@ impl Editor {
                 self.run(Op::Del(erased));
             }
             Gesture::Erase { .. } => {}
-            Gesture::Move { dx, dy, .. } => {
+            Gesture::Move { objs, dx, dy, .. } => {
                 // le geste est déjà joué : on l'enregistre d'un bloc
                 if dx != 0.0 || dy != 0.0 {
-                    let objs = selected(&self.doc);
                     self.hist.record(Op::Move { objs, dx, dy });
                     self.rev += 1;
                 }
             }
+            // un simple clic dans le vide ne fait que désélectionner
+            Gesture::Band { rect, .. }
+                if rect[2] - rect[0] < BAND_MIN_PX && rect[3] - rect[1] < BAND_MIN_PX => {}
             Gesture::Band { rect, .. } => {
                 let (a, b) = self.cam.s2w(rect[0], rect[1]);
                 let (c, d) = self.cam.s2w(rect[2], rect[3]);
@@ -349,12 +366,14 @@ impl Editor {
 
     /// Ctrl + A : tout le dessin.
     pub fn select_all(&mut self) {
+        self.finish();
         self.set_tool(Tool::Select);
         self.doc.sel = self.doc.objs.iter().map(|o| o.borrow().id).collect();
     }
 
     /// Suppr : retire la sélection du dessin.
     pub fn delete_selection(&mut self) -> bool {
+        self.finish();
         if self.doc.sel.is_empty() {
             return false;
         }
@@ -402,13 +421,16 @@ impl Editor {
         self.rev += 1;
     }
 
+    /// Annule ; un geste en cours est d'abord terminé et enregistré.
     pub fn undo(&mut self) {
+        self.finish();
         if self.hist.undo(&mut self.doc) {
             self.rev += 1;
         }
     }
 
     pub fn redo(&mut self) {
+        self.finish();
         if self.hist.redo(&mut self.doc) {
             self.rev += 1;
         }
@@ -424,8 +446,16 @@ impl Editor {
             let o = self.doc.mk(it.kind, &it.color, it.size, it.smooth, it.p);
             self.doc.objs.push(o);
         }
-        if let Some(cam) = sketch.cam {
-            self.cam = cam;
+        if let Some(cam) = sketch.cam
+            && cam.x.is_finite()
+            && cam.y.is_finite()
+            && cam.z.is_finite()
+            && cam.z > 0.0
+        {
+            self.cam = Camera {
+                z: cam.z.clamp(ZOOM_MIN, ZOOM_MAX),
+                ..cam
+            };
         }
         self.rev += 1;
     }
@@ -436,6 +466,7 @@ impl Editor {
     }
 
     pub fn set_tool(&mut self, tool: Tool) {
+        self.finish();
         self.tool = tool;
         if tool != Tool::Select {
             self.doc.sel.clear();
@@ -754,5 +785,73 @@ mod tests {
         assert!(ed.busy());
         ed.up(Btn::Left);
         assert!(!ed.busy());
+    }
+
+    fn first_point(ed: &Editor, i: usize) -> (f64, f64) {
+        let o = ed.doc.objs[i].borrow();
+        (o.p[0], o.p[1])
+    }
+
+    #[test]
+    fn a_move_records_the_strokes_it_started_with() {
+        let mut ed = three_strokes();
+        click(&mut ed, 25.0, 1.0, false);
+        ed.down(25.0, 1.0, Btn::Left, false, false);
+        ed.drag(75.0, 1.0, false);
+        // Ctrl + A au milieu du geste : il est d'abord terminé, avec le seul trait déplacé
+        ed.select_all();
+        ed.drag(85.0, 1.0, false);
+        ed.up(Btn::Left);
+        assert_eq!(first_point(&ed, 0), (50.0, 0.0));
+        assert_eq!(first_point(&ed, 1), (0.0, 100.0));
+        ed.undo();
+        assert_eq!(first_point(&ed, 0), (0.0, 0.0));
+        assert_eq!(
+            first_point(&ed, 1),
+            (0.0, 100.0),
+            "les autres traits n'ont pas bougé"
+        );
+    }
+
+    #[test]
+    fn changing_tool_mid_move_keeps_it_undoable() {
+        let mut ed = three_strokes();
+        click(&mut ed, 25.0, 1.0, false);
+        ed.down(25.0, 1.0, Btn::Left, false, false);
+        ed.drag(75.0, 1.0, false);
+        ed.set_tool(Tool::Brush);
+        ed.up(Btn::Left);
+        ed.undo();
+        assert_eq!(first_point(&ed, 0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_click_inside_a_shape_but_off_its_outline_selects_nothing() {
+        let mut ed = Editor::new();
+        let o = ed.doc.mk(
+            Kind::Rect,
+            DEFAULT_INK,
+            4.0,
+            false,
+            vec![0.0, 0.0, 200.0, 200.0],
+        );
+        ed.run(Op::Add(vec![o]));
+        ed.set_tool(Tool::Select);
+        click(&mut ed, 100.0, 100.0, false);
+        assert!(ed.doc.sel.is_empty());
+        // un vrai rectangle de sélection prend toujours ce qu'il touche
+        ed.down(90.0, 90.0, Btn::Left, false, false);
+        ed.drag(110.0, 110.0, false);
+        ed.up(Btn::Left);
+        assert_eq!(ed.doc.sel.len(), 1);
+    }
+
+    #[test]
+    fn a_stroke_without_points_does_not_break_the_view() {
+        let mut ed = three_strokes();
+        let empty = ed.doc.mk(Kind::Brush, DEFAULT_INK, 4.0, false, Vec::new());
+        ed.run(Op::Add(vec![empty]));
+        ed.recenter();
+        assert!(ed.cam.x.is_finite() && ed.cam.y.is_finite() && ed.cam.z.is_finite());
     }
 }
