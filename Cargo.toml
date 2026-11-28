@@ -1,6 +1,6 @@
 [package]
 name = "elvryn"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 description = "Infinite canvas sketchbook and note-taking app for Windows"
 

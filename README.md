@@ -33,7 +33,7 @@ Windows may show a SmartScreen warning the first time, because the app is not si
 - **Your own color palettes**: create, rename and switch palettes, pick any color, right-click a color to remove it.
 - **Export to PNG, SVG or PDF**: the whole drawing, with a margin, on its background color. SVG and PDF stay sharp at any size.
 - **Undo and redo** everything.
-- **Light or dark theme**, or follow Windows. English or French.
+- **Light or dark theme**, or follow Windows. English by default, French in one click.
 - **Grid**, full screen, recenter on your drawing in one key.
 - **Small files**: drawings are saved as `.dessin` files of a few kilobytes. Open them with Elvryn from the Windows **Open with** menu.
 - Quiet interface sounds, which you can turn off in the settings.
@@ -66,9 +66,9 @@ Windows may show a SmartScreen warning the first time, because the app is not si
 
 ## Settings
 
-Click the gear at the right of the toolbar to choose the language, the theme, stroke smoothing,
-sounds, the background color and your palettes. Settings are kept in
-`%APPDATA%\Elvryn\reglages.json`.
+Click the gear at the right of the toolbar to choose the language (English or French), the theme,
+stroke smoothing, sounds, the background color and your palettes. Settings are kept in
+`%APPDATA%\Elvryn\settings.json`.
 
 ## Build from source
 

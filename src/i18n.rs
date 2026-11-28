@@ -1,4 +1,4 @@
-//! Les textes de l'interface, en français (par défaut) et en anglais.
+//! Les textes de l'interface, en anglais (par défaut, au premier lancement) et en français.
 //!
 //! Chaque langue est une structure complète : une traduction oubliée ne compile pas.
 
@@ -9,13 +9,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Lang {
-    #[default]
     Fr,
+    #[default]
     En,
 }
 
 impl Lang {
-    pub const ALL: [Lang; 2] = [Lang::Fr, Lang::En];
+    /// Dans l'ordre du choix des réglages : l'anglais d'abord.
+    pub const ALL: [Lang; 2] = [Lang::En, Lang::Fr];
 
     /// Le nom de la langue, écrit dans cette langue.
     pub fn native(self) -> &'static str {
@@ -26,7 +27,7 @@ impl Lang {
     }
 }
 
-static LANG: AtomicU8 = AtomicU8::new(0);
+static LANG: AtomicU8 = AtomicU8::new(Lang::En as u8);
 
 pub fn set(lang: Lang) {
     LANG.store(lang as u8, Ordering::Relaxed);

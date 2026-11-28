@@ -1,4 +1,4 @@
-//! Réglages gardés d'un lancement à l'autre, dans le dossier de l'utilisateur :
+//! Réglages gardés d'un lancement à l'autre, dans `%APPDATA%\Elvryn\settings.json` :
 //! langue, thème, lissage, sons, grille, fond, palettes de couleurs, et le pinceau (épaisseur,
 //! couleur) tel qu'on l'a laissé.
 
@@ -10,6 +10,10 @@ use crate::doc::{DEFAULT_INK, parse_hex};
 use crate::i18n::Lang;
 
 pub const DEFAULT_BG: &str = "#202124";
+/// Le fichier des réglages, quelle que soit la langue choisie.
+const FILE: &str = "settings.json";
+/// Son nom avant la version 0.3.2 : relu une fois, puis remplacé par le nouveau.
+const OLD_FILE: &str = "reglages.json";
 /// Assez de couleurs pour une palette, encore lisibles dans la barre.
 pub const MAX_COLORS: usize = 24;
 /// L'épaisseur du trait au premier lancement, et ses bornes (celles du curseur).
@@ -75,7 +79,7 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
-            lang: Lang::Fr,
+            lang: Lang::En,
             theme: ThemeChoice::System,
             smooth: true,
             sounds: true,
@@ -91,15 +95,26 @@ impl Default for Prefs {
 }
 
 impl Prefs {
-    fn path() -> Option<PathBuf> {
+    fn dir() -> Option<PathBuf> {
         let base = std::env::var_os("APPDATA")?;
-        Some(PathBuf::from(base).join("Elvryn").join("reglages.json"))
+        Some(PathBuf::from(base).join("Elvryn"))
     }
 
     pub fn load() -> Self {
-        let text = Self::path().and_then(|path| std::fs::read_to_string(path).ok());
-        let mut p = text.map_or_else(Prefs::default, |t| Self::parse(&t));
+        let Some(dir) = Self::dir() else {
+            return Prefs::default();
+        };
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+        let (text, old) = match read(FILE) {
+            Some(text) => (Some(text), false),
+            None => (read(OLD_FILE), true),
+        };
+        let mut p = text.as_deref().map_or_else(Prefs::default, Self::parse);
         p.clean();
+        // les réglages d'une version précédente passent tout de suite sous le nouveau nom
+        if old && text.is_some() {
+            p.save();
+        }
         p
     }
 
@@ -127,13 +142,14 @@ impl Prefs {
 
     /// Enregistre sans rien dire : un réglage perdu ne doit jamais gêner le dessin.
     pub fn save(&self) {
-        let Some(path) = Self::path() else { return };
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Ok(text) = serde_json::to_string_pretty(self) {
+        let Some(dir) = Self::dir() else { return };
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(text) = serde_json::to_string_pretty(self)
             // écrit à côté puis remplace : une coupure ne laisse pas un fichier tronqué
-            let _ = crate::files::write(&path, text);
+            && crate::files::write(&dir.join(FILE), text).is_ok()
+        {
+            // l'ancien fichier, déjà relu, ne sert plus
+            let _ = std::fs::remove_file(dir.join(OLD_FILE));
         }
     }
 
@@ -224,6 +240,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_new_install_speaks_english_and_older_files_keep_their_language() {
+        assert_eq!(Prefs::default().lang, Lang::En);
+        assert_eq!(Prefs::parse("{}").lang, Lang::En);
+        assert_eq!(Prefs::parse(r#"{"lang":"fr"}"#).lang, Lang::Fr);
+    }
+
+    #[test]
     fn a_new_install_has_the_classic_palette() {
         let p = Prefs::default();
         assert_eq!(p.active().colors.len(), 10);
@@ -295,7 +318,7 @@ mod tests {
             r##"{"theme":"auto","lang":"de","size":null,"smooth":false,"palettes":[{"name":"Ciel","colors":["#123456"]}],"palette":-1}"##,
         );
         assert_eq!(p.theme, ThemeChoice::System);
-        assert_eq!(p.lang, Lang::Fr);
+        assert_eq!(p.lang, Lang::En);
         assert!(!p.smooth);
         assert_eq!(p.palettes[0].name, "Ciel");
         assert_eq!(p.palette, 0);
