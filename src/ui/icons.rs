@@ -52,6 +52,7 @@ icons! {
     Pencil => "pencil",
     Trash => "trash",
     ChevronDown => "chevron-down",
+    Check => "check",
     // les symboles des pastilles de la barre de titre
     Close => "close",
     Minimize => "minimize",
@@ -143,6 +144,7 @@ fn elements(icon: Icon) -> &'static [El] {
             P("m6 7 1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"),
         ],
         Icon::ChevronDown => &[P("m6 9 6 6 6-6")],
+        Icon::Check => &[P("M5 12.5 9.5 17 19 7")],
         // symboles des pastilles : dessinés plus gras, pour une pastille de 12 px
         Icon::Close => &[P("M7 7l10 10M17 7 7 17")],
         Icon::Minimize => &[P("M6 12h12")],

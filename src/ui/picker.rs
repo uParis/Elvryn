@@ -13,9 +13,10 @@ use super::icons::Icon;
 use super::palette;
 use super::theme::{RADIUS, alpha, hex};
 use super::toolbar::popup_shadow;
-use super::widgets::{hue_strip, pad, tip};
+use super::widgets::{appear, hue_strip, pad, tip};
 use crate::app::{Drag, Elvryn, Target};
 use crate::i18n::tr;
+use crate::sound::{self, Sound};
 
 const WIDTH: f32 = 184.0;
 const SQUARE: f32 = 128.0;
@@ -74,7 +75,7 @@ impl Elvryn {
             .w(px(WIDTH))
             .h(px(STRIP))
             .child(
-                hue_strip()
+                hue_strip(f32::from(RADIUS))
                     .absolute()
                     .inset_0()
                     .rounded(RADIUS)
@@ -142,13 +143,14 @@ impl Elvryn {
                 )
                 .child(t.add_to_palette)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    sound::play(Sound::Pop);
                     this.add_color();
                     cx.notify();
                 }))
         });
 
         deferred(
-            anchored().snap_to_window_with_margin(px(8.0)).child(
+            anchored().snap_to_window_with_margin(px(8.0)).child(appear(
                 div()
                     .id("selecteur-de-couleur")
                     .occlude()
@@ -159,7 +161,7 @@ impl Elvryn {
                     .bg(c.popup)
                     .border_1()
                     .border_color(c.popup_line)
-                    .rounded(RADIUS)
+                    .rounded(px(8.0))
                     .shadow(popup_shadow(&c))
                     .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                         if this.drag.is_none() {
@@ -172,7 +174,9 @@ impl Elvryn {
                     .child(strip)
                     .child(code)
                     .when_some(add, |d, add| d.child(add)),
-            ),
+                "apparition-selecteur",
+                -4.0,
+            )),
         )
         .with_priority(2)
     }

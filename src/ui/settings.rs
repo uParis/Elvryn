@@ -1,22 +1,31 @@
-//! Le panneau des réglages : palettes, langue, thème, lissage, fond, raccourcis.
+//! Le panneau des réglages : palettes, langue, thème, lissage, sons, fond, raccourcis.
+
+use std::time::Duration;
 
 use gpui_kit::component::Sizable;
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, StatefulInteractiveElement, Styled, Window, anchored, deferred,
-    div, px, svg,
+    Animation, AnimationExt, AnyElement, ClickEvent, Context, FontWeight, InteractiveElement,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, StatefulInteractiveElement, Styled,
+    Window, anchored, deferred, div, ease_out_quint, px, svg,
 };
 
 use super::icons::Icon;
 use super::palette::{self, BACKGROUNDS};
 use super::theme::{Colors, RADIUS};
 use super::toolbar::popup_shadow;
-use super::widgets::{choice, icon_button, kbd, picker_swatch, swatch, switch, tip};
+use super::widgets::{
+    appear, icon_button, kbd, picker_swatch, segment, segmented, swatch, switch, tip,
+};
 use crate::app::{Elvryn, Popup, Target};
 use crate::i18n::{Lang, tr};
 use crate::prefs::{Palette, ThemeChoice};
+use crate::sound::{self, Sound};
+
+/// Largeur d'une option de langue, de thème.
+const LANG_W: f32 = 76.0;
+const THEME_W: f32 = 64.0;
 
 /// Le nom affiché d'une palette ; la classique est nommée dans la langue choisie.
 pub fn palette_name(p: &Palette) -> String {
@@ -30,7 +39,7 @@ pub fn palette_name(p: &Palette) -> String {
 /// Un intitulé à gauche, son réglage à droite.
 fn row(label: &str, right: impl IntoElement) -> impl IntoElement {
     div()
-        .min_h(px(28.0))
+        .min_h(px(30.0))
         .flex()
         .items_center()
         .justify_between()
@@ -61,6 +70,7 @@ impl Elvryn {
                 icon_button("nouvelle-palette", Icon::Plus, false, true, 24.0, &c)
                     .tooltip(tip(t.new_palette))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        sound::play(Sound::Tick);
                         let t = tr();
                         let n = (this.prefs.palettes.len() + 1).to_string();
                         this.prefs.new_palette(t.fill(t.palette_numbered, &[&n]));
@@ -73,6 +83,7 @@ impl Elvryn {
                 icon_button("renommer-palette", Icon::Pencil, renaming, true, 24.0, &c)
                     .tooltip(tip(t.rename_palette))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        sound::play(Sound::Tick);
                         if this.rename.is_some() {
                             this.end_rename(false, window, cx);
                         } else {
@@ -85,6 +96,7 @@ impl Elvryn {
                     .tooltip(tip(t.delete_palette))
                     .when(many, |d| {
                         d.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            sound::play(Sound::Close);
                             this.prefs.delete_palette();
                             this.prefs.save();
                             this.end_rename(false, window, cx);
@@ -93,46 +105,93 @@ impl Elvryn {
                     }),
             );
 
-        let lang = div()
-            .flex()
-            .gap(px(2.0))
-            .children(Lang::ALL.into_iter().map(|lang| {
-                choice(
-                    ("langue", lang as usize),
-                    lang.native(),
-                    self.prefs.lang == lang,
-                    &c,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+        let langs = Lang::ALL.into_iter().map(|lang| {
+            segment(
+                ("langue", lang as usize),
+                lang.native(),
+                self.prefs.lang == lang,
+                LANG_W,
+                &c,
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if this.prefs.lang != lang {
+                    sound::play(Sound::Tick);
                     this.prefs.lang = lang;
                     crate::i18n::set(lang);
                     this.prefs.save();
                     cx.notify();
-                }))
-            }));
+                }
+            }))
+        });
+        let selected = Lang::ALL
+            .iter()
+            .position(|l| *l == self.prefs.lang)
+            .unwrap_or(0);
+        let lang = segmented("langues", langs.collect(), selected, LANG_W, &c);
 
         let themes = [
             (ThemeChoice::System, t.theme_system),
             (ThemeChoice::Light, t.theme_light),
             (ThemeChoice::Dark, t.theme_dark),
         ];
-        let theme = div()
-            .flex()
-            .gap(px(2.0))
-            .children(themes.into_iter().map(|(th, label)| {
-                choice(("theme", th as usize), label, self.prefs.theme == th, &c).on_click(
-                    cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.prefs.theme = th;
-                        this.prefs.save();
-                        this.apply_theme(window, cx);
-                    }),
-                )
-            }));
+        let selected = themes
+            .iter()
+            .position(|(th, _)| *th == self.prefs.theme)
+            .unwrap_or(0);
+        let theme = segmented(
+            "themes",
+            themes
+                .into_iter()
+                .map(|(th, label)| {
+                    segment(
+                        ("theme", th as usize),
+                        label,
+                        self.prefs.theme == th,
+                        THEME_W,
+                        &c,
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, window, cx| {
+                            if this.prefs.theme != th {
+                                sound::play(Sound::Tick);
+                                this.prefs.theme = th;
+                                this.prefs.save();
+                                this.apply_theme(window, cx);
+                            }
+                        },
+                    ))
+                })
+                .collect(),
+            selected,
+            THEME_W,
+            &c,
+        );
 
         let smooth = switch("lissage", self.prefs.smooth, &c).on_click(cx.listener(
             |this, _: &ClickEvent, _, cx| {
                 this.prefs.smooth = !this.prefs.smooth;
+                sound::play(if this.prefs.smooth {
+                    Sound::On
+                } else {
+                    Sound::Off
+                });
                 this.ed.smooth = this.prefs.smooth;
+                this.prefs.save();
+                cx.notify();
+            },
+        ));
+
+        let sounds = switch("sons", self.prefs.sounds, &c).on_click(cx.listener(
+            |this, _: &ClickEvent, _, cx| {
+                this.prefs.sounds = !this.prefs.sounds;
+                // le son d'extinction part avant que les sons se taisent
+                if this.prefs.sounds {
+                    sound::set_enabled(true);
+                    sound::play(Sound::On);
+                } else {
+                    sound::play(Sound::Off);
+                    sound::set_enabled(false);
+                }
                 this.prefs.save();
                 cx.notify();
             },
@@ -149,6 +208,7 @@ impl Elvryn {
                 swatch(("fond", i), palette::rgb(h), on, 24.0, &c)
                     .tooltip(tip(t.backgrounds[i]))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        sound::play(Sound::Pop);
                         this.prefs.bg = (*h).into();
                         this.fit_ink();
                         this.prefs.save();
@@ -228,6 +288,13 @@ impl Elvryn {
                     .child(div().text_size(px(11.5)).child(what))
             }));
 
+        // le panneau descend en fondu à l'ouverture, et remonte en s'effaçant à la fermeture
+        let closing = !self.settings;
+        let (id, ms) = if closing {
+            ("fermeture-reglages", 150)
+        } else {
+            ("ouverture-reglages", 240)
+        };
         div()
             .id("reglages")
             .occlude()
@@ -242,8 +309,16 @@ impl Elvryn {
             .bg(c.popup)
             .border_1()
             .border_color(c.popup_line)
-            .rounded(RADIUS)
+            .rounded(px(8.0))
             .shadow(popup_shadow(&c))
+            .with_animation(
+                id,
+                Animation::new(Duration::from_millis(ms)).with_easing(ease_out_quint()),
+                move |d, t| {
+                    let shown = if closing { 1.0 - t } else { t };
+                    d.opacity(shown).top(px(8.0 - 10.0 * (1.0 - shown)))
+                },
+            )
             .child(
                 div()
                     .text_size(px(15.0))
@@ -266,6 +341,7 @@ impl Elvryn {
             .child(row(t.language, lang))
             .child(row(t.theme, theme))
             .child(row(t.smooth, smooth))
+            .child(row(t.sounds, sounds))
             .child(row(t.background, div().flex().gap(px(2.0)).children(bgs)))
             .child(div().my(px(4.0)).h(px(1.0)).bg(c.line))
             .child(
@@ -283,21 +359,31 @@ impl Elvryn {
         let hover = c.hover;
         let field = c.field;
         let list = open.then(|| {
+            // la palette affichée porte une coche, comme dans les menus de macOS
             let items = self.prefs.palettes.iter().enumerate().map(|(i, p)| {
                 let on = i == self.prefs.palette;
-                let accent = c.on();
                 div()
                     .id(("palette", i))
-                    .h(px(24.0))
-                    .px(px(8.0))
+                    .h(px(26.0))
+                    .pl(px(6.0))
+                    .pr(px(10.0))
                     .flex()
                     .items_center()
-                    .rounded(RADIUS)
+                    .gap(px(6.0))
+                    .rounded(px(5.0))
                     .whitespace_nowrap()
-                    .when(on, |d| d.bg(accent))
-                    .when(!on, |d| d.hover(move |s| s.bg(hover)))
+                    .hover(move |s| s.bg(hover))
+                    .child(
+                        svg()
+                            .path(Icon::Check.path())
+                            .size(px(14.0))
+                            .flex_none()
+                            .text_color(c.text)
+                            .when(!on, |s| s.invisible()),
+                    )
                     .child(palette_name(p))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        sound::play(Sound::Tick);
                         this.prefs.palette = i;
                         this.prefs.save();
                         this.popup = None;
@@ -306,17 +392,16 @@ impl Elvryn {
                     }))
             });
             deferred(
-                anchored().snap_to_window_with_margin(px(8.0)).child(
+                anchored().snap_to_window_with_margin(px(8.0)).child(appear(
                     div()
                         .id("liste-des-palettes")
                         .occlude()
-                        .mt(px(2.0))
                         .min_w(px(130.0))
                         .p(px(4.0))
                         .bg(c.popup)
                         .border_1()
                         .border_color(c.popup_line)
-                        .rounded(RADIUS)
+                        .rounded(px(7.0))
                         .shadow(popup_shadow(c))
                         .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                             this.popup = None;
@@ -324,7 +409,9 @@ impl Elvryn {
                             cx.notify();
                         }))
                         .children(items),
-                ),
+                    "apparition-palettes",
+                    -4.0,
+                )),
             )
             .with_priority(2)
         });
@@ -363,7 +450,10 @@ impl Elvryn {
                             if this.dismissed.take() != Some(ev.position) {
                                 this.popup = match this.popup {
                                     Some(Popup::Palettes) => None,
-                                    _ => Some(Popup::Palettes),
+                                    _ => {
+                                        sound::play(Sound::Tick);
+                                        Some(Popup::Palettes)
+                                    }
                                 };
                             }
                             cx.stop_propagation();
@@ -372,7 +462,7 @@ impl Elvryn {
                     ),
             )
             .when_some(list, |d, list| {
-                d.child(div().absolute().top(px(24.0)).left_0().child(list))
+                d.child(div().absolute().top(px(27.0)).left_0().child(list))
             })
     }
 }

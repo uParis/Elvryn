@@ -1,5 +1,5 @@
 //! Réglages gardés d'un lancement à l'autre, dans le dossier de l'utilisateur :
-//! langue, thème, lissage, grille, fond, palettes de couleurs.
+//! langue, thème, lissage, sons, grille, fond, palettes de couleurs.
 
 use std::path::PathBuf;
 
@@ -53,6 +53,8 @@ pub struct Prefs {
     pub lang: Lang,
     pub theme: ThemeChoice,
     pub smooth: bool,
+    /// Les petits sons de l'interface.
+    pub sounds: bool,
     pub grid: bool,
     pub bg: String,
     pub palettes: Vec<Palette>,
@@ -68,6 +70,7 @@ impl Default for Prefs {
             lang: Lang::Fr,
             theme: ThemeChoice::System,
             smooth: true,
+            sounds: true,
             grid: true,
             bg: DEFAULT_BG.into(),
             palettes: vec![Palette::classic()],
@@ -246,5 +249,6 @@ mod tests {
         assert_eq!(p.palette, 0);
         assert_eq!(p.custom, None);
         assert!(!p.smooth);
+        assert!(p.sounds, "un ancien fichier garde les sons");
     }
 }
