@@ -1,6 +1,7 @@
 //! L'application : l'état, le clavier, les fichiers, et la fenêtre qui assemble le tout.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Theme, ThemeMode};
@@ -19,6 +20,7 @@ use crate::export;
 use crate::files::{self, File};
 use crate::i18n::tr;
 use crate::prefs::Prefs;
+use crate::sound::{self, Sound};
 use crate::tools::Tool;
 use crate::ui::palette;
 use crate::ui::theme::{self, Colors, FONT};
@@ -80,6 +82,8 @@ pub struct Elvryn {
     /// Espace est enfoncée : la souris déplace la vue.
     pub space: bool,
     pub settings: bool,
+    /// Le panneau des réglages vient d'être fermé : il s'efface encore.
+    pub settings_closing: bool,
     pub popup: Option<Popup>,
     /// Une fenêtre flottante vient d'être refermée par ce clic : il ne fait rien d'autre.
     pub dismissed: Option<Point<Pixels>>,
@@ -110,6 +114,7 @@ impl Elvryn {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let prefs = Prefs::load();
         crate::i18n::set(prefs.lang);
+        sound::set_enabled(prefs.sounds);
         crate::platform::install(window);
         let mut ed = Editor::new();
         ed.smooth = prefs.smooth;
@@ -145,6 +150,7 @@ impl Elvryn {
             hover: None,
             space: false,
             settings: false,
+            settings_closing: false,
             popup: None,
             dismissed: None,
             drag: None,
@@ -212,10 +218,11 @@ impl Elvryn {
         self.prefs.save();
     }
 
-    /// « *croquis.dessin — Elvryn », l'astérisque marquant des modifications non enregistrées.
+    /// « *croquis.dessin · Elvryn » pour la barre des tâches, l'astérisque marquant des
+    /// modifications non enregistrées. La barre de titre, elle, sépare les deux noms par la couleur.
     pub fn title_text(&self) -> String {
         format!(
-            "{}{} — Elvryn",
+            "{}{} · Elvryn",
             if self.modified() { "*" } else { "" },
             self.file.name()
         )
@@ -262,6 +269,7 @@ impl Elvryn {
         self.ed.finish();
         self.popup = None;
         if self.modified() {
+            sound::play(Sound::Alert);
             self.pending = Some(action);
         } else {
             self.perform(action, window, cx);
@@ -316,7 +324,10 @@ impl Elvryn {
                 self.ed.load(sketch);
                 self.file = File::opened(path, self.ed.rev);
             }
-            Err(e) => self.error = Some(e),
+            Err(e) => {
+                sound::play(Sound::Alert);
+                self.error = Some(e);
+            }
         }
     }
 
@@ -365,10 +376,12 @@ impl Elvryn {
         let text = format::write(&self.ed.doc.objs, &self.ed.cam, &self.prefs.bg);
         match files::write(&path, &text) {
             Ok(()) => {
+                sound::play(Sound::Saved);
                 self.file.saved_at(path, self.ed.rev);
                 true
             }
             Err(e) => {
+                sound::play(Sound::Alert);
                 let t = tr();
                 self.error = Some(t.fill(t.cannot_save, &[&files::display(&path), &e.to_string()]));
                 false
@@ -376,24 +389,37 @@ impl Elvryn {
         }
     }
 
-    /// Exporte le dessin en PNG ; un dessin vide n'a rien à exporter.
-    pub fn export_png(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Exporte le dessin en PNG, SVG ou PDF, selon le type choisi dans la boîte « Exporter » ;
+    /// un dessin vide n'a rien à exporter.
+    pub fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ed.finish();
-        let Some(pixmap) = export::render(&self.ed.doc.objs, &self.prefs.bg) else {
+        if self.ed.doc.objs.is_empty() {
             return;
-        };
-        let dialog = files::png_dialog().set_parent(&*window);
+        }
+        let (objs, bg) = (self.ed.doc.objs.clone(), self.prefs.bg.clone());
+        let dialog = files::export_dialog().set_parent(&*window);
         cx.spawn_in(window, async move |this, cx| {
             let Some(file) = dialog.save_file().await else {
                 return;
             };
-            let path = files::with_ext(file.path().to_path_buf(), "png");
-            let written = pixmap
-                .encode_png()
-                .map_err(|e| e.to_string())
-                .and_then(|png| files::write(&path, png).map_err(|e| e.to_string()));
+            // Windows ajoute l'extension du type choisi ; sans extension connue, c'est du PNG
+            let path = file.path().to_path_buf();
+            let format = path
+                .extension()
+                .and_then(|e| export::Format::from_ext(&e.to_string_lossy()));
+            let path = match format {
+                Some(_) => path,
+                None => files::with_ext(path, export::Format::Png.ext()),
+            };
+            let written = export::export(&objs, &bg, format.unwrap_or(export::Format::Png))
+                .unwrap_or_else(|| Err(String::new()))
+                .and_then(|bytes| files::write(&path, bytes).map_err(|e| e.to_string()));
+            if written.is_ok() {
+                sound::play(Sound::Saved);
+            }
             if let Err(e) = written {
                 this.update(cx, |this, cx| {
+                    sound::play(Sound::Alert);
                     let t = tr();
                     this.error = Some(t.fill(t.cannot_export, &[&files::display(&path), &e]));
                     cx.notify();
@@ -448,7 +474,7 @@ impl Elvryn {
                 "a" => self.ed.select_all(),
                 "s" if m.shift => self.save_as(None, window, cx),
                 "s" => self.save(None, window, cx),
-                "e" if m.shift => self.export_png(window, cx),
+                "e" if m.shift => self.export(window, cx),
                 "o" => self.request(Pending::Open, window, cx),
                 "n" => self.request(Pending::New, window, cx),
                 _ => return,
@@ -541,6 +567,7 @@ impl Elvryn {
             self.popup = None;
             return;
         }
+        sound::play(Sound::Open);
         self.popup = Some(Popup::Picker(target));
         self.sync_picker(target, window, cx);
     }
@@ -615,6 +642,22 @@ impl Elvryn {
     // ------------------------------------------------------------------ réglages
 
     pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings {
+            sound::play(Sound::Close);
+            // le panneau reste le temps de s'effacer
+            self.settings_closing = true;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(160))
+                    .await;
+                this.update(cx, |this, cx| {
+                    this.settings_closing = false;
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
         self.settings = false;
         self.end_rename(false, window, cx);
         if self.popup == Some(Popup::Palettes)
@@ -707,7 +750,9 @@ impl Render for Elvryn {
                             .cached(gpui_kit::StyleRefinement::default().size_full()),
                     )
                     .child(self.overlay(cx))
-                    .when(self.settings, |d| d.child(self.settings_panel(window, cx))),
+                    .when(self.settings || self.settings_closing, |d| {
+                        d.child(self.settings_panel(window, cx))
+                    }),
             )
             .child(self.status_bar(cx))
             .children(self.dialog(cx))

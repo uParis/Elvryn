@@ -7,6 +7,7 @@ mod files;
 mod i18n;
 mod platform;
 mod prefs;
+mod sound;
 mod ui;
 
 // le moteur, sous les mêmes chemins qu'avant
@@ -30,10 +31,17 @@ fn main() {
                 }
             })
             .detach();
+            // assez large pour toute la barre d'outils sur une ligne, sans déborder de l'écran
+            let screen = cx.primary_display().map(|d| d.visible_bounds().size);
+            let fit = |want: f32, have: Option<gpui_kit::Pixels>| {
+                have.map_or(want, |h| want.min(f32::from(h) - 80.0).max(480.0))
+            };
+            let width = fit(1240.0, screen.map(|s| s.width));
+            let height = fit(800.0, screen.map(|s| s.height));
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
-                    size(px(1080.0), px(720.0)),
+                    size(px(width), px(height)),
                     cx,
                 ))),
                 window_min_size: Some(size(px(480.0), px(320.0))),

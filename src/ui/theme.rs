@@ -66,6 +66,12 @@ pub struct Colors {
     /// Les pastilles de la barre de titre quand la fenêtre est inactive.
     pub idle_light: Hsla,
     pub shadow: Hsla,
+    /// Un interrupteur allumé, éteint : le vert et le gris d'Apple.
+    pub switch_on: Hsla,
+    pub switch_off: Hsla,
+    /// Le choix exclusif : un rail gris, l'option choisie en relief par-dessus.
+    pub segment: Hsla,
+    pub segment_on: Hsla,
 }
 
 impl Colors {
@@ -87,6 +93,10 @@ impl Colors {
                 swatch_edge: alpha(hex(0xffffff), 40.0 / 255.0),
                 idle_light: hex(0x4a4b50),
                 shadow: alpha(hex(0x000000), 90.0 / 255.0),
+                switch_on: hex(0x30d158),
+                switch_off: hex(0x3a3b40),
+                segment: hex(0x1b1c1f),
+                segment_on: hex(0x4a4c52),
             }
         } else {
             Self {
@@ -105,6 +115,10 @@ impl Colors {
                 swatch_edge: alpha(hex(0x000000), 45.0 / 255.0),
                 idle_light: hex(0xcfd0d4),
                 shadow: alpha(hex(0x000000), 40.0 / 255.0),
+                switch_on: hex(0x34c759),
+                switch_off: hex(0xe2e3e7),
+                segment: hex(0xebecef),
+                segment_on: hex(0xffffff),
             }
         }
     }

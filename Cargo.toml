@@ -1,8 +1,8 @@
 [package]
 name = "elvryn"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
-description = "Carnet de croquis à canevas infini"
+description = "Infinite canvas sketchbook and note-taking app for Windows"
 
 [[bin]]
 name = "Elvryn"
@@ -35,4 +35,4 @@ tiny-skia = "0.12"
 winresource = "0.1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Media_Audio", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

@@ -89,11 +89,15 @@ pub fn save_dialog(current: Option<&Path>, name: &str) -> AsyncFileDialog {
     dialog
 }
 
-pub fn png_dialog() -> AsyncFileDialog {
+/// « Exporter » : PNG, SVG ou PDF. Le nom n'a pas d'extension : Windows met celle du type choisi.
+pub fn export_dialog() -> AsyncFileDialog {
+    let t = tr();
     AsyncFileDialog::new()
-        .set_title(tr().export_title)
-        .add_filter(tr().png_filter, &["png"])
-        .set_file_name(format!("{}.png", tr().png_file))
+        .set_title(t.export_title)
+        .add_filter(t.png_filter, &["png"])
+        .add_filter(t.svg_filter, &["svg"])
+        .add_filter(t.pdf_filter, &["pdf"])
+        .set_file_name(t.png_file)
 }
 
 /// Ajoute l'extension quand elle manque.

@@ -2,18 +2,27 @@
 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, Bounds, BoxShadow, ClickEvent, Context, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement, Pixels, StatefulInteractiveElement, Styled, Window,
-    anchored, deferred, div, point, px, quad, size, transparent_black,
+    AnimationExt, AnyElement, Bounds, BoxShadow, ClickEvent, Context, InteractiveElement,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, SpringAnimation,
+    StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px, quad, size,
+    transparent_black,
 };
 
 use super::icons::Icon;
 use super::palette;
 use super::theme::{Colors, RADIUS, alpha, hex};
-use super::widgets::{BUTTON, icon_button, pad, picker_swatch, separator, swatch, tip};
+use super::widgets::{
+    BUTTON, SPRING, appear, icon_button, pad, picker_swatch, separator, swatch, tip,
+};
 use crate::app::{Drag, Elvryn, Pending, Popup, Target};
 use crate::i18n::tr;
+use crate::sound::{self, Sound};
 use crate::tools::Tool;
+
+/// Le son discret d'un bouton.
+fn tick() {
+    sound::play(Sound::Tick);
+}
 
 /// Le nom d'un outil dans la langue choisie.
 pub fn tool_name(tool: Tool) -> &'static str {
@@ -41,16 +50,19 @@ pub fn icon_for(tool: Tool) -> Icon {
     }
 }
 
-/// Largeur du curseur d'épaisseur, et côté de son petit carré.
-const SLIDER: f32 = 88.0;
-const THUMB: f32 = 12.0;
+/// Largeur du curseur d'épaisseur, côté de son carré, épaisseur du rail.
+const SLIDER: f32 = 124.0;
+const THUMB: f32 = 16.0;
+const TRACK: f32 = 4.0;
+/// Écart entre deux boutons de la barre.
+const GAP: f32 = 2.0;
 
 /// Une ombre douce sous les fenêtres flottantes.
 pub fn popup_shadow(c: &Colors) -> Vec<BoxShadow> {
     vec![BoxShadow {
         color: c.shadow,
         offset: point(px(0.0), px(4.0)),
-        blur_radius: px(16.0),
+        blur_radius: px(18.0),
         spread_radius: px(0.0),
         inset: false,
     }]
@@ -88,28 +100,40 @@ impl Elvryn {
                 Icon::New,
                 t.tip(t.new, &ctrl("N")),
                 true,
-                |a, w, cx| a.request(Pending::New, w, cx),
+                |a, w, cx| {
+                    tick();
+                    a.request(Pending::New, w, cx)
+                },
             ),
             (
                 "ouvrir",
                 Icon::Open,
                 t.tip(t.open, &ctrl("O")),
                 true,
-                |a, w, cx| a.request(Pending::Open, w, cx),
+                |a, w, cx| {
+                    tick();
+                    a.request(Pending::Open, w, cx)
+                },
             ),
             (
                 "enregistrer",
                 Icon::Save,
                 t.tip(t.save, &ctrl("S")),
                 true,
-                |a, w, cx| a.save(None, w, cx),
+                |a, w, cx| {
+                    tick();
+                    a.save(None, w, cx)
+                },
             ),
             (
                 "exporter",
                 Icon::Png,
                 t.tip(t.export, &ctrl(&format!("{} + E", t.key_shift))),
                 !ed.doc.objs.is_empty(),
-                |a, w, cx| a.export_png(w, cx),
+                |a, w, cx| {
+                    tick();
+                    a.export(w, cx)
+                },
             ),
         ];
         let mut row: Vec<AnyElement> = Vec::new();
@@ -125,7 +149,10 @@ impl Elvryn {
                 t.tip(t.undo, &ctrl("Z")),
                 false,
                 ed.hist.can_undo(),
-                |a, _, _| a.ed.undo(),
+                |a, _, _| {
+                    tick();
+                    a.ed.undo();
+                },
             )
             .into_any_element(),
         );
@@ -137,35 +164,20 @@ impl Elvryn {
                 t.tip(t.redo, &ctrl("Y")),
                 false,
                 ed.hist.can_redo(),
-                |a, _, _| a.ed.redo(),
+                |a, _, _| {
+                    tick();
+                    a.ed.redo();
+                },
             )
             .into_any_element(),
         );
         row.push(separator(&c).into_any_element());
-        for tool in Tool::ALL {
-            let tip_text = t.tip(tool_name(tool), &tool.key().to_string());
-            row.push(
-                icon_button(
-                    ("outil", tool as usize),
-                    icon_for(tool),
-                    ed.tool == tool,
-                    true,
-                    BUTTON,
-                    &c,
-                )
-                .tooltip(tip(tip_text))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.ed.set_tool(tool);
-                    cx.notify();
-                }))
-                .into_any_element(),
-            );
-        }
+        row.push(self.tools(&c, cx));
         row.push(separator(&c).into_any_element());
         row.push(div().w(px(4.0)).into_any_element());
         row.extend(self.swatches(&c, cx));
         row.push(self.ink_picker(&c, window, cx));
-        row.push(div().w(px(10.0)).into_any_element());
+        row.push(div().w(px(12.0)).into_any_element());
         row.push(self.size_slider(&c, cx));
 
         // à droite : la vue et les réglages
@@ -175,21 +187,30 @@ impl Elvryn {
                 Icon::Grid,
                 t.tip(t.grid, "G"),
                 self.prefs.grid,
-                |a, _, _| a.toggle_grid(),
+                |a, _, _| {
+                    a.toggle_grid();
+                    sound::play(if a.prefs.grid { Sound::On } else { Sound::Off });
+                },
             ),
             (
                 "recentrer",
                 Icon::Center,
                 t.tip(t.center, "0"),
                 false,
-                |a, _, _| a.ed.recenter(),
+                |a, _, _| {
+                    tick();
+                    a.ed.recenter();
+                },
             ),
             (
                 "plein-ecran",
                 Icon::Full,
                 t.tip(t.fullscreen, "F"),
                 false,
-                |_, w, _| w.toggle_fullscreen(),
+                |_, w, _| {
+                    tick();
+                    w.toggle_fullscreen();
+                },
             ),
             (
                 "reglages",
@@ -200,6 +221,7 @@ impl Elvryn {
                     if a.settings {
                         a.close_settings(w, cx);
                     } else {
+                        sound::play(Sound::Open);
                         a.settings = true;
                     }
                 },
@@ -217,13 +239,60 @@ impl Elvryn {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(2.0))
-            .px(px(8.0))
-            .py(px(4.0))
+            .gap(px(GAP))
+            .px(px(10.0))
+            .py(px(5.0))
             .bg(c.panel)
             .border_b_1()
             .border_color(c.line)
             .children(row)
+    }
+
+    /// Les outils, et sous l'outil choisi un repère qui glisse d'un outil à l'autre.
+    fn tools(&mut self, c: &Colors, cx: &mut Context<Self>) -> AnyElement {
+        let t = tr();
+        let current = self.ed.tool;
+        let at = Tool::ALL.iter().position(|x| *x == current).unwrap_or(0) as f32;
+        let marker = div()
+            .absolute()
+            .top_0()
+            .size(px(BUTTON))
+            .rounded(px(6.0))
+            .bg(c.on())
+            .with_spring(
+                "repere-outil",
+                SpringAnimation::new(SPRING).to(px(at * (BUTTON + GAP))),
+                |d, x| d.left(x),
+            );
+        let buttons = Tool::ALL.into_iter().map(|tool| {
+            let tip_text = t.tip(tool_name(tool), &tool.key().to_string());
+            // le fond de l'outil choisi est le repère qui glisse, pas le sien
+            icon_button(
+                ("outil", tool as usize),
+                icon_for(tool),
+                current == tool,
+                true,
+                BUTTON,
+                c,
+            )
+            .bg(transparent_black())
+            .tooltip(tip(tip_text))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if this.ed.tool != tool {
+                    tick();
+                }
+                this.ed.set_tool(tool);
+                cx.notify();
+            }))
+        });
+        div()
+            .relative()
+            .flex_none()
+            .flex()
+            .gap(px(GAP))
+            .child(marker)
+            .children(buttons)
+            .into_any_element()
     }
 
     /// La palette, puis la dernière couleur libre.
@@ -241,6 +310,7 @@ impl Elvryn {
                 swatch(("couleur", i), palette::rgb(hex_code), on, BUTTON, c)
                     .when(!menu_open, |d| d.tooltip(tip(tip_text)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        sound::play(Sound::Pop);
                         this.set_color(&pick);
                         cx.notify();
                     }))
@@ -269,6 +339,7 @@ impl Elvryn {
                 swatch("couleur-libre", palette::rgb(&custom), on, BUTTON, c)
                     .tooltip(tip(custom.clone()))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        sound::play(Sound::Pop);
                         this.set_color(&custom);
                         cx.notify();
                     }))
@@ -294,7 +365,7 @@ impl Elvryn {
             anchored()
                 .position(at)
                 .snap_to_window_with_margin(px(8.0))
-                .child(
+                .child(appear(
                     div()
                         .id("menu-pastille")
                         .occlude()
@@ -302,7 +373,7 @@ impl Elvryn {
                         .bg(c.popup)
                         .border_1()
                         .border_color(c.popup_line)
-                        .rounded(RADIUS)
+                        .rounded(px(7.0))
                         .shadow(popup_shadow(c))
                         .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                             this.popup = None;
@@ -320,13 +391,16 @@ impl Elvryn {
                                 .hover(move |s| s.bg(hover))
                                 .child(tr().remove_from_palette)
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    sound::play(Sound::Close);
                                     this.prefs.remove_color(&hex_code);
                                     this.prefs.save();
                                     this.popup = None;
                                     cx.notify();
                                 })),
                         ),
-                ),
+                    "apparition-menu-pastille",
+                    -4.0,
+                )),
         )
         .with_priority(1)
         .into_any_element()
@@ -363,7 +437,7 @@ impl Elvryn {
                 d.child(
                     div()
                         .absolute()
-                        .top(px(BUTTON + 4.0))
+                        .top(px(BUTTON + 6.0))
                         .left_0()
                         .child(self.picker_popup(Target::Ink, window, cx)),
                 )
@@ -371,8 +445,8 @@ impl Elvryn {
             .into_any_element()
     }
 
-    /// Le curseur d'épaisseur : un rail fin rempli d'accent jusqu'à un petit carré blanc, blanc
-    /// dans les deux thèmes, et la valeur à côté.
+    /// Le curseur d'épaisseur : un rail rempli d'accent jusqu'à un carré blanc, blanc dans les
+    /// deux thèmes, et la valeur à côté.
     fn size_slider(&mut self, c: &Colors, cx: &mut Context<Self>) -> AnyElement {
         let value = self.ed.size;
         let (rail, accent) = (c.rail, c.accent);
@@ -397,9 +471,10 @@ impl Elvryn {
             )
             .child(
                 div()
-                    .w(px(26.0))
+                    .w(px(30.0))
                     .flex()
                     .justify_center()
+                    .text_size(px(13.5))
                     .child(format!("{}", value as i64)),
             )
             .into_any_element()
@@ -463,13 +538,13 @@ fn paint_slider(
     let x = left + t * width;
     let track = |x1: f32| {
         Bounds::from_corners(
-            point(px(snap(left)), px(snap(y - 2.0))),
-            point(px(snap(x1)), px(snap(y + 2.0))),
+            point(px(snap(left)), px(snap(y - TRACK / 2.0))),
+            point(px(snap(x1)), px(snap(y + TRACK / 2.0))),
         )
     };
     window.paint_quad(quad(
         track(left + width),
-        px(2.0),
+        px(TRACK / 2.0),
         rail,
         px(0.0),
         transparent_black(),
@@ -477,13 +552,13 @@ fn paint_slider(
     ));
     window.paint_quad(quad(
         track(x),
-        px(2.0),
+        px(TRACK / 2.0),
         accent,
         px(0.0),
         transparent_black(),
         Default::default(),
     ));
-    let s = THUMB + if big { 1.0 } else { 0.0 };
+    let s = THUMB + if big { 2.0 } else { 0.0 };
     let knob = Bounds::new(
         point(px(snap(x - s / 2.0)), px(snap(y - s / 2.0))),
         size(px(s), px(s)),
@@ -491,7 +566,7 @@ fn paint_slider(
     let shadow = Bounds::new(point(knob.origin.x, knob.origin.y + px(1.0)), knob.size);
     window.paint_quad(quad(
         shadow,
-        px(3.0),
+        px(4.0),
         alpha(hex(0x000000), 60.0 / 255.0),
         px(0.0),
         transparent_black(),
@@ -499,7 +574,7 @@ fn paint_slider(
     ));
     window.paint_quad(quad(
         knob,
-        px(3.0),
+        px(4.0),
         hex(0xffffff),
         px(1.0),
         alpha(hex(0x000000), 50.0 / 255.0),

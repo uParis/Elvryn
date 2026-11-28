@@ -1,15 +1,19 @@
 //! Fenêtres de dialogue : modifications non enregistrées, erreurs. Entrée valide, Échap annule.
 
+use std::time::Duration;
+
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, px,
+    Animation, AnimationExt, AnyElement, ClickEvent, Context, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div,
+    ease_out_quint, px,
 };
 
-use super::theme::{Colors, RADIUS, alpha, hex};
+use super::theme::{Colors, alpha, hex};
 use super::toolbar::popup_shadow;
 use crate::app::Elvryn;
 use crate::i18n::tr;
+use crate::sound::{self, Sound};
 
 fn button(
     id: &'static str,
@@ -21,11 +25,11 @@ fn button(
     let accent = c.accent;
     div()
         .id(id)
-        .h(px(28.0))
-        .px(px(12.0))
+        .h(px(30.0))
+        .px(px(14.0))
         .flex()
         .items_center()
-        .rounded(RADIUS)
+        .rounded(px(6.0))
         .when(primary, |d| {
             d.bg(accent)
                 .text_color(hex(0xffffff))
@@ -59,6 +63,7 @@ impl Elvryn {
                         .gap(px(6.0))
                         .child(button("annuler", t.cancel, false, &c).on_click(cx.listener(
                             |this, _: &ClickEvent, _, cx| {
+                                sound::play(Sound::Tick);
                                 this.pending = None;
                                 cx.notify();
                             },
@@ -66,6 +71,7 @@ impl Elvryn {
                         .child(
                             button("ne-pas-enregistrer", t.dont_save, false, &c).on_click(
                                 cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    sound::play(Sound::Tick);
                                     if let Some(action) = this.pending.take() {
                                         this.perform(action, window, cx);
                                     }
@@ -88,6 +94,7 @@ impl Elvryn {
                 .child(div().mt(px(18.0)).flex().justify_end().child(
                     button("ok", t.ok, true, &c).on_click(cx.listener(
                         |this, _: &ClickEvent, _, cx| {
+                            sound::play(Sound::Tick);
                             this.error = None;
                             cx.notify();
                         },
@@ -117,11 +124,24 @@ impl Elvryn {
                         .bg(c.popup)
                         .border_1()
                         .border_color(c.popup_line)
-                        .rounded(RADIUS)
+                        .rounded(px(10.0))
                         .shadow(popup_shadow(&c))
                         // un clic dans la fenêtre ne l'annule pas
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(card),
+                        .child(card)
+                        // la fenêtre monte un peu en apparaissant
+                        .with_animation(
+                            "dialogue-apparition",
+                            Animation::new(Duration::from_millis(260))
+                                .with_easing(ease_out_quint()),
+                            |d, t| d.mt(px(16.0 * (1.0 - t))),
+                        ),
+                )
+                // le voile et la fenêtre paraissent en fondu
+                .with_animation(
+                    "voile-apparition",
+                    Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
+                    |d, t| d.opacity(t),
                 )
                 .into_any_element(),
         )

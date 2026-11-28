@@ -1,5 +1,5 @@
 //! Barre de titre dessinée par l'application, à la manière de macOS : trois pastilles en haut à
-//! gauche, le titre au centre.
+//! gauche, le titre au centre : le nom du croquis, puis celui du logiciel en plus discret.
 //!
 //! Chaque zone est déclarée à Windows (déplacement, fermeture, réduction, agrandissement) : les
 //! gestes restent ceux du système, l'aimantation des fenêtres comprise, avec le menu des
@@ -8,8 +8,8 @@
 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, WindowControlArea,
-    div, px, svg,
+    Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Styled, Window,
+    WindowControlArea, div, px, svg,
 };
 
 use super::icons::Icon;
@@ -17,11 +17,11 @@ use super::theme::{Colors, hex, mix};
 use crate::app::Elvryn;
 
 /// Hauteur de la barre.
-pub const HEIGHT: f32 = 34.0;
+pub const HEIGHT: f32 = 38.0;
 /// Diamètre d'une pastille et écart entre deux, comme sur macOS.
-const DOT: f32 = 12.0;
-const GAP: f32 = 8.0;
-const LEFT: f32 = 13.0;
+const DOT: f32 = 13.0;
+const GAP: f32 = 8.5;
+const LEFT: f32 = 15.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Light {
@@ -56,6 +56,17 @@ impl Elvryn {
         let c = self.colors();
         let active = window.is_window_active();
         let maximized = window.is_maximized();
+        // pas de tiret entre les deux noms : le nom du croquis, puis le logiciel en retrait
+        let name = format!(
+            "{}{}",
+            if self.modified() { "*" } else { "" },
+            self.file.name()
+        );
+        let name_color = if active {
+            mix(c.weak, c.text, 0.6)
+        } else {
+            c.weak
+        };
         div()
             .id("barre-de-titre")
             .flex_none()
@@ -73,14 +84,23 @@ impl Elvryn {
                     .items_center()
                     .justify_center()
                     .px(px(LEFT + 3.0 * DOT + 2.0 * GAP + 16.0))
-                    .text_size(px(12.5))
-                    .text_color(c.weak)
+                    .text_size(px(13.0))
                     .child(
                         div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
                             .overflow_hidden()
-                            .text_ellipsis()
                             .whitespace_nowrap()
-                            .child(self.title.clone()),
+                            .child(
+                                div()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(name_color)
+                                    .child(name),
+                            )
+                            .child(div().flex_none().text_color(c.weak).child("Elvryn")),
                     ),
             )
             // Windows prend la première zone trouvée sous la souris : les zones ne se chevauchent
