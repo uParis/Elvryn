@@ -61,6 +61,7 @@ pub fn read(path: &Path) -> Result<Sketch, String> {
 
 /// Écrit d'abord à côté, puis remplace : un enregistrement interrompu ne laisse jamais
 /// un croquis à moitié écrit.
+#[cfg(not(target_family = "wasm"))]
 pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     let tmp = with_ext(path.to_path_buf(), "tmp");
     std::fs::write(&tmp, bytes)
@@ -68,6 +69,46 @@ pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
         .inspect_err(|_| {
             let _ = std::fs::remove_file(&tmp);
         })
+}
+
+/// Dans le navigateur, « enregistrer » télécharge le fichier sous son nom.
+#[cfg(target_family = "wasm")]
+pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    use wasm_bindgen::JsCast;
+    let fail = |what: &str| std::io::Error::other(what.to_owned());
+    let name = display(path);
+    let mime = match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+        Some("png") => "image/png",
+        Some("svg") => "image/svg+xml",
+        Some("pdf") => "application/pdf",
+        _ => "application/json",
+    };
+    let window = web_sys::window().ok_or_else(|| fail("window"))?;
+    let document = window.document().ok_or_else(|| fail("document"))?;
+    let data = js_sys::Uint8Array::from(bytes.as_ref());
+    let parts = js_sys::Array::of1(&data);
+    let opts = web_sys::BlobPropertyBag::new();
+    opts.set_type(mime);
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &opts).map_err(|_| fail("blob"))?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(|_| fail("url"))?;
+    let a: web_sys::HtmlAnchorElement = document
+        .create_element("a")
+        .map_err(|_| fail("a"))?
+        .dyn_into()
+        .map_err(|_| fail("a"))?;
+    a.set_href(&url);
+    a.set_download(&name);
+    a.click();
+    Ok(())
+}
+
+/// Un croquis lu dans le navigateur : son nom et son contenu.
+#[cfg(target_family = "wasm")]
+pub fn read_bytes(name: &str, bytes: Vec<u8>) -> Result<Sketch, String> {
+    let t = tr();
+    let _ = name;
+    let text = String::from_utf8(bytes).map_err(|_| t.not_a_sketch.to_owned())?;
+    format::read(&text).map_err(|_| t.not_a_sketch.to_owned())
 }
 
 /// « Ouvrir » : les croquis, et le JSON de la version web.

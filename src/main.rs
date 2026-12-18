@@ -18,7 +18,15 @@ use gpui_kit::{
 };
 
 fn main() {
-    gpui_kit::application()
+    // dans le navigateur : un seul fil d'exécution, la page n'a pas besoin d'en-têtes spéciaux
+    #[cfg(target_family = "wasm")]
+    let application = {
+        gpui_kit::platform::web_init();
+        gpui_kit::platform::single_threaded_web()
+    };
+    #[cfg(not(target_family = "wasm"))]
+    let application = gpui_kit::application();
+    application
         .with_assets(assets::Assets)
         .run(|cx: &mut App| {
             gpui_kit::init(cx);

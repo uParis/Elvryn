@@ -1303,12 +1303,15 @@ version = "0.3.2"
 dependencies = [
  "elvryn-core",
  "gpui-kit",
+ "js-sys",
  "kurbo 0.13.1",
  "raw-window-handle",
  "rfd",
  "serde",
  "serde_json",
  "tiny-skia 0.12.0",
+ "wasm-bindgen",
+ "web-sys",
  "windows-sys 0.61.2",
  "winresource",
 ]

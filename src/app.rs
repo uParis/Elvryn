@@ -290,6 +290,7 @@ impl Elvryn {
                 });
                 self.file = File::blank(self.ed.rev);
             }
+            #[cfg(not(target_family = "wasm"))]
             Pending::Open => {
                 let dialog = files::open_dialog().set_parent(&*window);
                 cx.spawn_in(window, async move |this, cx| {
@@ -299,6 +300,33 @@ impl Elvryn {
                     let path = file.path().to_path_buf();
                     this.update(cx, |this, cx| {
                         this.open_path(path);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            // dans le navigateur, le fichier choisi arrive en octets, sans chemin
+            #[cfg(target_family = "wasm")]
+            Pending::Open => {
+                let dialog = files::open_dialog();
+                cx.spawn_in(window, async move |this, cx| {
+                    let Some(file) = dialog.pick_file().await else {
+                        return;
+                    };
+                    let name = file.file_name();
+                    let bytes = file.read().await;
+                    this.update(cx, |this, cx| {
+                        match files::read_bytes(&name, bytes) {
+                            Ok(sketch) => {
+                                this.ed.load(sketch);
+                                this.file = File::opened(PathBuf::from(name), this.ed.rev);
+                            }
+                            Err(e) => {
+                                sound::play(Sound::Alert);
+                                this.error = Some(e);
+                            }
+                        }
                         cx.notify();
                     })
                     .ok();
@@ -351,6 +379,23 @@ impl Elvryn {
         }
     }
 
+    /// Dans le navigateur, « enregistrer » télécharge le croquis sous son nom.
+    #[cfg(target_family = "wasm")]
+    pub fn save_as(&mut self, then: Option<Pending>, window: &mut Window, cx: &mut Context<Self>) {
+        self.ed.finish();
+        let name = match &self.file.path {
+            Some(p) => files::display(p),
+            None => format!("{}.{}", tr().sketch_file, files::EXT),
+        };
+        if self.write_to(files::with_ext(PathBuf::from(name), files::EXT))
+            && let Some(action) = then
+        {
+            self.perform(action, window, cx);
+        }
+        cx.notify();
+    }
+
+    #[cfg(not(target_family = "wasm"))]
     pub fn save_as(&mut self, then: Option<Pending>, window: &mut Window, cx: &mut Context<Self>) {
         self.ed.finish();
         let name = match &self.file.path {
@@ -395,6 +440,21 @@ impl Elvryn {
 
     /// Exporte le dessin en PNG, SVG ou PDF, selon le type choisi dans la boîte « Exporter » ;
     /// un dessin vide n'a rien à exporter.
+    /// Dans le navigateur, l'export télécharge une image PNG.
+    #[cfg(target_family = "wasm")]
+    pub fn export(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.ed.finish();
+        let Some(Ok(bytes)) = export::export(&self.ed.doc.objs, &self.prefs.bg, export::Format::Png) else {
+            return;
+        };
+        let name = format!("{}.{}", tr().png_file, export::Format::Png.ext());
+        if files::write(std::path::Path::new(&name), bytes).is_ok() {
+            sound::play(Sound::Saved);
+        }
+        cx.notify();
+    }
+
+    #[cfg(not(target_family = "wasm"))]
     pub fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ed.finish();
         if self.ed.doc.objs.is_empty() {
@@ -765,7 +825,8 @@ impl Render for Elvryn {
             .text_color(c.text)
             .font_family(FONT)
             .text_size(px(13.0))
-            .when(!full, |d| d.child(self.titlebar(window, cx)))
+            // dans le navigateur, la fenêtre qui accueille Elvryn a déjà sa barre de titre
+            .when(!full && !cfg!(target_family = "wasm"), |d| d.child(self.titlebar(window, cx)))
             .child(self.toolbar(window, cx))
             .child(
                 div()

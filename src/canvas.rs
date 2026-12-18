@@ -77,6 +77,8 @@ impl Render for Sheet {
         canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
+                // le navigateur n'a pas d'horloge pour `Instant`
+                #[cfg(not(target_family = "wasm"))]
                 let started = std::time::Instant::now();
                 let bg_color =
                     palette::rgb(crate::doc::parse_hex(&bg).map_or(DEFAULT_BG, |_| bg.as_str()));
@@ -92,10 +94,12 @@ impl Render for Sheet {
                     .filter_map(|id| order.get(id).copied())
                     .collect();
                 visible.sort_unstable();
+                #[cfg_attr(target_family = "wasm", allow(unused_variables))]
                 let count = visible.len();
                 for i in visible {
                     paint_obj(&objs[i].borrow(), &view, window);
                 }
+                #[cfg(not(target_family = "wasm"))]
                 if perf() {
                     eprintln!(
                         "feuille : {count} traits en {:.2} ms",

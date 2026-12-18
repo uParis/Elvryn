@@ -151,10 +151,14 @@ pub fn set_enabled(on: bool) {
 
 pub fn play(sound: Sound) {
     if ENABLED.load(Ordering::Relaxed) {
+        #[cfg(not(target_family = "wasm"))]
         output(wav(sound));
+        #[cfg(target_family = "wasm")]
+        web::play(sound);
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// Le fichier WAV du son, fabriqué au premier usage et gardé pour toute la vie du programme :
 /// Windows le lit en mémoire pendant qu'il le joue.
 fn wav(sound: Sound) -> &'static [u8] {
@@ -164,7 +168,8 @@ fn wav(sound: Sound) -> &'static [u8] {
     &all[i]
 }
 
-fn render(notes: &[Note]) -> Vec<u8> {
+/// Les échantillons du son, de -1 à 1.
+fn samples(notes: &[Note]) -> Vec<f32> {
     let rate = RATE as f32;
     let total = notes.iter().map(|n| n.at + n.len).fold(0.0, f32::max);
     let mut buf = vec![0.0f32; (total * rate).ceil() as usize];
@@ -185,6 +190,12 @@ fn render(notes: &[Note]) -> Vec<u8> {
             *out += env * (phase.sin() + note.harmonic * (2.0 * phase).sin());
         }
     }
+    buf
+}
+
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+fn render(notes: &[Note]) -> Vec<u8> {
+    let buf = samples(notes);
     let data: Vec<u8> = buf
         .iter()
         .flat_map(|s| ((s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16).to_le_bytes())
@@ -219,8 +230,46 @@ fn output(wav: &'static [u8]) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_family = "wasm")))]
 fn output(_: &'static [u8]) {}
+
+/// Dans le navigateur : les mêmes échantillons, joués par la carte son de la page.
+#[cfg(target_family = "wasm")]
+mod web {
+    use std::cell::RefCell;
+
+    use web_sys::{AudioBuffer, AudioContext};
+
+    use super::{RATE, Sound, samples};
+
+    thread_local! {
+        static AUDIO: RefCell<Option<(AudioContext, Vec<Option<AudioBuffer>>)>> = const { RefCell::new(None) };
+    }
+
+    pub fn play(sound: Sound) {
+        AUDIO.with(|cell| {
+            let mut cell = cell.borrow_mut();
+            if cell.is_none() {
+                let Ok(ctx) = AudioContext::new() else { return };
+                *cell = Some((ctx, vec![None; Sound::ALL.len()]));
+            }
+            let Some((ctx, bufs)) = cell.as_mut() else { return };
+            let _ = ctx.resume();
+            let i = Sound::ALL.iter().position(|s| *s == sound).unwrap_or(0);
+            if bufs[i].is_none() {
+                let mut data = samples(sound.notes());
+                let Ok(buf) = ctx.create_buffer(1, data.len().max(1) as u32, RATE as f32) else { return };
+                let _ = buf.copy_to_channel(&mut data, 0);
+                bufs[i] = Some(buf);
+            }
+            let Some(buf) = &bufs[i] else { return };
+            let Ok(src) = ctx.create_buffer_source() else { return };
+            src.set_buffer(Some(buf));
+            let _ = src.connect_with_audio_node(&ctx.destination());
+            let _ = src.start();
+        });
+    }
+}
 
 #[cfg(test)]
 mod tests {

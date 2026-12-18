@@ -95,11 +95,34 @@ impl Default for Prefs {
 }
 
 impl Prefs {
+    #[cfg(not(target_family = "wasm"))]
     fn dir() -> Option<PathBuf> {
         let base = std::env::var_os("APPDATA")?;
         Some(PathBuf::from(base).join("Elvryn"))
     }
 
+    /// Dans le navigateur, les réglages vivent dans le stockage de la page.
+    #[cfg(target_family = "wasm")]
+    fn storage() -> Option<web_sys::Storage> {
+        web_sys::window()?.local_storage().ok()?
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub fn load() -> Self {
+        let text = Self::storage().and_then(|s| s.get_item("elvryn.settings").ok()?);
+        let mut p = text.as_deref().map_or_else(Prefs::default, Self::parse);
+        p.clean();
+        p
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub fn save(&self) {
+        if let (Some(s), Ok(text)) = (Self::storage(), serde_json::to_string(self)) {
+            let _ = s.set_item("elvryn.settings", &text);
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
     pub fn load() -> Self {
         let Some(dir) = Self::dir() else {
             return Prefs::default();
@@ -141,6 +164,7 @@ impl Prefs {
     }
 
     /// Enregistre sans rien dire : un réglage perdu ne doit jamais gêner le dessin.
+    #[cfg(not(target_family = "wasm"))]
     pub fn save(&self) {
         let Some(dir) = Self::dir() else { return };
         let _ = std::fs::create_dir_all(&dir);
