@@ -71,13 +71,29 @@ pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
         })
 }
 
-/// Dans le navigateur, « enregistrer » télécharge le fichier sous son nom.
+#[cfg(target_family = "wasm")]
+static FRESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Dans le navigateur : le prochain croquis enregistré n'a encore jamais été écrit.
+#[cfg(target_family = "wasm")]
+pub fn set_fresh(on: bool) {
+    FRESH.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Dans le navigateur, « enregistrer » confie le fichier à la page qui accueille Elvryn (le
+/// bureau du portfolio le pose sur le bureau), ou à défaut le télécharge sous son nom.
 #[cfg(target_family = "wasm")]
 pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     use wasm_bindgen::JsCast;
     let fail = |what: &str| std::io::Error::other(what.to_owned());
     let name = display(path);
-    let mime = match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+    let fresh = FRESH.swap(false, std::sync::atomic::Ordering::Relaxed);
+    let mime = match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
         Some("png") => "image/png",
         Some("svg") => "image/svg+xml",
         Some("pdf") => "application/pdf",
@@ -86,10 +102,22 @@ pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     let window = web_sys::window().ok_or_else(|| fail("window"))?;
     let document = window.document().ok_or_else(|| fail("document"))?;
     let data = js_sys::Uint8Array::from(bytes.as_ref());
+    if crate::web::post(
+        "file",
+        &[
+            ("name", name.as_str().into()),
+            ("mime", mime.into()),
+            ("data", data.clone().into()),
+            ("fresh", fresh.into()),
+        ],
+    ) {
+        return Ok(());
+    }
     let parts = js_sys::Array::of1(&data);
     let opts = web_sys::BlobPropertyBag::new();
     opts.set_type(mime);
-    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &opts).map_err(|_| fail("blob"))?;
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &opts)
+        .map_err(|_| fail("blob"))?;
     let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(|_| fail("url"))?;
     let a: web_sys::HtmlAnchorElement = document
         .create_element("a")

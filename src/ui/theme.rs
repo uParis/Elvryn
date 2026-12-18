@@ -7,7 +7,12 @@ use crate::prefs::ThemeChoice;
 /// Rayon des coins, partout.
 pub const RADIUS: Pixels = px(4.0);
 /// La police de Windows, rendue par DirectWrite.
+#[cfg(not(target_family = "wasm"))]
 pub const FONT: &str = "Segoe UI";
+/// Dans le navigateur, Segoe UI n'existe pas : Selawik, sa jumelle libre de Microsoft, mêmes
+/// largeurs, embarquée dans l'application.
+#[cfg(target_family = "wasm")]
+pub const FONT: &str = "Selawik";
 
 /// `0xrrggbb` en couleur opaque.
 pub fn hex(v: u32) -> Hsla {

@@ -31,6 +31,9 @@ pub enum Pending {
     New,
     Open,
     Quit,
+    /// Dans le navigateur : le croquis que la page d'accueil demande d'ouvrir.
+    #[cfg(target_family = "wasm")]
+    Load,
 }
 
 /// Ce que l'on règle avec le sélecteur de couleur.
@@ -98,6 +101,10 @@ pub struct Elvryn {
     /// Poids du fichier, recalculé quand le dessin ou le fond change.
     weight: (u64, String, usize),
     system_dark: bool,
+    /// Dans le navigateur : le croquis envoyé par la page d'accueil, en attente de la réponse
+    /// à « Enregistrer les modifications ? ».
+    #[cfg(target_family = "wasm")]
+    incoming: Option<(String, String)>,
     _subs: Vec<Subscription>,
 }
 
@@ -169,10 +176,14 @@ impl Elvryn {
             title: String::new(),
             weight: (u64::MAX, String::new(), 0),
             system_dark: is_dark(window.appearance()),
+            #[cfg(target_family = "wasm")]
+            incoming: None,
             _subs: subs,
         };
         app.apply_theme(window, cx);
         app.fit_ink();
+        #[cfg(target_family = "wasm")]
+        app.listen_host(window, cx);
         // « Ouvrir avec » et le double-clic passent le fichier en argument
         if let Some(path) = std::env::args_os().nth(1) {
             app.open_path(PathBuf::from(path));
@@ -333,12 +344,58 @@ impl Elvryn {
                 })
                 .detach();
             }
+            // la page qui accueille Elvryn ferme sa fenêtre elle-même
+            #[cfg(target_family = "wasm")]
+            Pending::Quit if crate::web::embedded() => {
+                crate::web::post("quit", &[]);
+            }
             Pending::Quit => {
                 self.quitting = true;
                 window.remove_window();
             }
+            #[cfg(target_family = "wasm")]
+            Pending::Load => {
+                if let Some((name, text)) = self.incoming.take() {
+                    match format::read(&text) {
+                        Ok(sketch) => {
+                            self.ed.load(sketch);
+                            self.file = File::opened(PathBuf::from(name), self.ed.rev);
+                        }
+                        Err(_) => {
+                            sound::play(Sound::Alert);
+                            self.error = Some(tr().not_a_sketch.to_owned());
+                        }
+                    }
+                }
+            }
         }
         cx.notify();
+    }
+
+    /// Dans le navigateur : relève les demandes de la page qui accueille Elvryn.
+    #[cfg(target_family = "wasm")]
+    fn listen_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::web::listen();
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                while let Some(msg) = crate::web::next() {
+                    let alive = this.update_in(cx, |this, window, cx| match msg {
+                        crate::web::Msg::Open { name, text } => {
+                            this.incoming = Some((name, text));
+                            this.request(Pending::Load, window, cx);
+                        }
+                        crate::web::Msg::Close => this.request(Pending::Quit, window, cx),
+                    });
+                    if alive.is_err() {
+                        return;
+                    }
+                }
+            }
+        })
+        .detach();
     }
 
     /// La fenêtre va se fermer : on demande d'abord s'il faut enregistrer.
@@ -387,6 +444,8 @@ impl Elvryn {
             Some(p) => files::display(p),
             None => format!("{}.{}", tr().sketch_file, files::EXT),
         };
+        // « Enregistrer sous » : un nouveau fichier chez la page d'accueil
+        files::set_fresh(true);
         if self.write_to(files::with_ext(PathBuf::from(name), files::EXT))
             && let Some(action) = then
         {
@@ -444,7 +503,9 @@ impl Elvryn {
     #[cfg(target_family = "wasm")]
     pub fn export(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.ed.finish();
-        let Some(Ok(bytes)) = export::export(&self.ed.doc.objs, &self.prefs.bg, export::Format::Png) else {
+        let Some(Ok(bytes)) =
+            export::export(&self.ed.doc.objs, &self.prefs.bg, export::Format::Png)
+        else {
             return;
         };
         let name = format!("{}.{}", tr().png_file, export::Format::Png.ext());
@@ -826,7 +887,9 @@ impl Render for Elvryn {
             .font_family(FONT)
             .text_size(px(13.0))
             // dans le navigateur, la fenêtre qui accueille Elvryn a déjà sa barre de titre
-            .when(!full && !cfg!(target_family = "wasm"), |d| d.child(self.titlebar(window, cx)))
+            .when(!full && !cfg!(target_family = "wasm"), |d| {
+                d.child(self.titlebar(window, cx))
+            })
             .child(self.toolbar(window, cx))
             .child(
                 div()

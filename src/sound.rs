@@ -253,17 +253,23 @@ mod web {
                 let Ok(ctx) = AudioContext::new() else { return };
                 *cell = Some((ctx, vec![None; Sound::ALL.len()]));
             }
-            let Some((ctx, bufs)) = cell.as_mut() else { return };
+            let Some((ctx, bufs)) = cell.as_mut() else {
+                return;
+            };
             let _ = ctx.resume();
             let i = Sound::ALL.iter().position(|s| *s == sound).unwrap_or(0);
             if bufs[i].is_none() {
                 let mut data = samples(sound.notes());
-                let Ok(buf) = ctx.create_buffer(1, data.len().max(1) as u32, RATE as f32) else { return };
+                let Ok(buf) = ctx.create_buffer(1, data.len().max(1) as u32, RATE as f32) else {
+                    return;
+                };
                 let _ = buf.copy_to_channel(&mut data, 0);
                 bufs[i] = Some(buf);
             }
             let Some(buf) = &bufs[i] else { return };
-            let Ok(src) = ctx.create_buffer_source() else { return };
+            let Ok(src) = ctx.create_buffer_source() else {
+                return;
+            };
             src.set_buffer(Some(buf));
             let _ = src.connect_with_audio_node(&ctx.destination());
             let _ = src.start();
