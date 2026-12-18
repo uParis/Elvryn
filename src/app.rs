@@ -381,7 +381,9 @@ impl Elvryn {
                 cx.background_executor()
                     .timer(Duration::from_millis(100))
                     .await;
+                let mut got = false;
                 while let Some(msg) = crate::web::next() {
+                    got = true;
                     let alive = this.update_in(cx, |this, window, cx| match msg {
                         crate::web::Msg::Open { name, text } => {
                             this.incoming = Some((name, text));
@@ -390,6 +392,16 @@ impl Elvryn {
                         crate::web::Msg::Close => this.request(Pending::Quit, window, cx),
                     });
                     if alive.is_err() {
+                        return;
+                    }
+                }
+                // le canevas suit à l'image suivante : sans geste de la souris, le navigateur
+                // n'en demanderait pas d'autre
+                if got {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(32))
+                        .await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
                         return;
                     }
                 }
